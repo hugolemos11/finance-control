@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Log;
 
 class BankAccount extends Model
 {
@@ -145,5 +146,12 @@ class BankAccount extends Model
     public function debts(): HasMany
     {
         return $this->hasMany(Debt::class);
+    }
+
+    protected static function booted(): void
+    {
+        static::updated(function (BankAccount $bankAccount) {
+            Log::info("Conta bancária atualizada: ID {$bankAccount->id} ({$bankAccount->name})");
+        });
     }
 }
