@@ -26,5 +26,12 @@ class AppServiceProvider extends ServiceProvider
         if (str_starts_with(config('app.url'), 'https://')) {
             URL::forceScheme('https');
         }
+
+        // Log detailed queue job failures to help debug background issues
+        \Illuminate\Support\Facades\Queue::failing(function (\Illuminate\Queue\Events\JobFailed $event) {
+            \Illuminate\Support\Facades\Log::error("Queue Job Failed: " . $event->job->resolveName() . " - " . $event->exception->getMessage(), [
+                'exception' => $event->exception,
+            ]);
+        });
     }
 }
