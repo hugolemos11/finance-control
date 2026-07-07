@@ -59,10 +59,10 @@ class NordigenController extends Controller
      */
     public function callback(Request $request, EnableBankingService $eb): RedirectResponse
     {
-        $userId = $request->user()->id;
         $code = $request->query('code');
         $state = $request->query('state');
-
+        $userId = $request->user()->id;
+        \Log::info("REQUEST DA CALLBACK: {$code} - {$state} - {$userId}");
         if (!$code || !$state) {
             return redirect()->route('accounts.index')->withErrors(['connection' => 'Callback inválido: referência em falta.']);
         }
@@ -97,7 +97,8 @@ class NordigenController extends Controller
 
             foreach ($accounts as $acc) {
                 $accId = $acc['uid'] ?? null;
-                if (!$accId) continue;
+                if (!$accId)
+                    continue;
 
                 $iban = $acc['account_id']['iban'] ?? $acc['account_id']['identification'] ?? $acc['iban'] ?? null;
                 $currency = $acc['currency'] ?? 'EUR';
@@ -116,15 +117,15 @@ class NordigenController extends Controller
 
                 // Create or update bank account record
                 $account = BankAccount::updateOrCreate([
-                    'user_id'             => $userId,
+                    'user_id' => $userId,
                     'nordigen_account_id' => $accId,
                 ], [
                     'nordigen_requisition_id' => $connection->requisition_id,
-                    'name'       => $displayName,
-                    'iban'       => $iban,
-                    'bank_name'  => $connection->institution_name,
-                    'currency'   => $currency,
-                    'is_active'  => true,
+                    'name' => $displayName,
+                    'iban' => $iban,
+                    'bank_name' => $connection->institution_name,
+                    'currency' => $currency,
+                    'is_active' => true,
                 ]);
 
                 // Kick off initial sync immediately
@@ -155,9 +156,9 @@ class NordigenController extends Controller
             // Normalise to only the fields the frontend needs
             $list = collect($banks)
                 ->map(fn($b) => [
-                    'name'    => $b['name'] ?? '',
+                    'name' => $b['name'] ?? '',
                     'country' => $b['country'] ?? $country,
-                    'logo'    => $b['logo'] ?? null,
+                    'logo' => $b['logo'] ?? null,
                 ])
                 ->filter(fn($b) => $b['name'] !== '')
                 ->sortBy('name')
