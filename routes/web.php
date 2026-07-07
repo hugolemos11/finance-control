@@ -23,6 +23,9 @@ Route::get('/', function () {
     ]);
 });
 
+// Public Bank Callback Route (auth is handled dynamically inside the controller to prevent SameSite session loss issues)
+Route::get('/accounts/callback', [NordigenController::class, 'callback'])->name('nordigen.callback');
+
 // Guarded Personal Finance Monitor Routes
 Route::middleware(['auth', 'verified'])->group(function () {
     // Dashboard
@@ -44,7 +47,6 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::delete('/accounts/{id}', [BankAccountController::class, 'destroy'])->name('accounts.destroy');
     Route::get('/accounts/banks', [NordigenController::class, 'getBanks'])->name('nordigen.banks');
     Route::post('/accounts/connect', [NordigenController::class, 'initiateLink'])->name('nordigen.connect');
-    Route::get('/accounts/callback', [NordigenController::class, 'callback'])->name('nordigen.callback');
     Route::post('/accounts/{id}/sync', [NordigenController::class, 'syncAccount'])->name('accounts.sync');
     Route::post('/accounts/{id}/import', [BankAccountController::class, 'importCsv'])->name('accounts.import');
 

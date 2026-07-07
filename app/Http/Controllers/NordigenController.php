@@ -61,18 +61,33 @@ class NordigenController extends Controller
     {
         $code = $request->query('code');
         $state = $request->query('state');
-        $userId = $request->user()->id;
-        \Log::info("REQUEST DA CALLBACK: {$code} - {$state} - {$userId}");
+        $user = $request->user();
+        $userId = $user ? $user->id : null;
+
+        \Log::info("REQUEST DA CALLBACK: code={$code}, state={$state}, user=" . ($userId ?? 'guest'));
+
         if (!$code || !$state) {
             return redirect()->route('accounts.index')->withErrors(['connection' => 'Callback inválido: referência em falta.']);
         }
 
-        $connection = NordigenConnection::where('user_id', $userId)
-            ->where('requisition_id', $state)
-            ->first();
+        // Find connection by secure state token (requisition_id)
+        $connection = NordigenConnection::where('requisition_id', $state)->first();
 
         if (!$connection) {
             return redirect()->route('accounts.index')->withErrors(['connection' => 'Ligação bancária não encontrada no sistema.']);
+        }
+
+        // Automatically restore session if lost during the cross-site redirect
+        if (!$user) {
+            $user = \App\Models\User::find($connection->user_id);
+            if ($user) {
+                auth()->login($user);
+                $userId = $user->id;
+            }
+        }
+
+        if (!$userId) {
+            return redirect()->route('login')->withErrors(['connection' => 'Sessão expirada. Por favor, inicie sessão novamente.']);
         }
 
         try {
