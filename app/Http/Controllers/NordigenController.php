@@ -59,8 +59,8 @@ class NordigenController extends Controller
      */
     public function callback(Request $request, EnableBankingService $eb): RedirectResponse
     {
-        $code = $request->query('code');
-        $state = $request->query('state');
+        $code = $request->query('code') ?? $request->query('amp;code');
+        $state = $request->query('state') ?? $request->query('amp;state');
         $user = $request->user();
         $userId = $user ? $user->id : null;
 
