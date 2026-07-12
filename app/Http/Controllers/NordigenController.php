@@ -191,8 +191,8 @@ class NordigenController extends Controller
     {
         $userId = $request->user()->id;
         $account = BankAccount::where('user_id', $userId)->findOrFail($id);
-        SyncBankAccountJob::dispatch($account);
+        SyncBankAccountJob::dispatchSync($account);
 
-        return redirect()->back()->with('success', "A sincronização da conta {$account->name} foi iniciada em segundo plano.");
+        return redirect()->back()->with('success', "A conta {$account->name} foi sincronizada com sucesso!");
     }
 }
