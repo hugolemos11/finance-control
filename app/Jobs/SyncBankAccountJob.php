@@ -102,7 +102,7 @@ class SyncBankAccountJob implements ShouldQueue
             $bookedTxs = $eb->getAccountTransactions($account->nordigen_account_id, $dateFrom, $dateTo);
 
             $added = 0;
-            $updated = 0;
+            $skipped = 0;
 
             foreach ($bookedTxs as $tx) {
                 // Extract transaction details
@@ -110,6 +110,9 @@ class SyncBankAccountJob implements ShouldQueue
                 if (!$txId) {
                     $txId = 'fallback_hash_' . hash('sha256', json_encode($tx));
                 }
+
+                // 1. Check if transaction already exists by bank transaction ID
+                $existing = Transaction::where('nordigen_transaction_id', $txId)->first();
 
                 $amountData = $tx['transaction_amount'] ?? $tx['transactionAmount'] ?? [];
                 $amount = (float) ($amountData['amount'] ?? 0.00);
@@ -128,8 +131,10 @@ class SyncBankAccountJob implements ShouldQueue
                 } elseif ($indicator === 'CRDT' && $amount < 0) {
                     $amount = abs($amount);
                 }
-                // If no indicator, trust the sign of the amount as-is
-                
+
+                $dateStr = $tx['booking_date'] ?? $tx['bookingDate'] ?? $tx['value_date'] ?? $tx['valueDate'] ?? Carbon::now()->toDateString();
+                $bookedAt = Carbon::parse($dateStr);
+
                 // Description: Enable Banking returns remittance_information as an array
                 $remittanceArr = $tx['remittance_information'] ?? $tx['remittanceInformation'] ?? null;
                 $description = $tx['remittance_information_unstructured']
@@ -144,58 +149,62 @@ class SyncBankAccountJob implements ShouldQueue
                 }
                 $description = $description ?: 'Transação Bancária';
 
+                // 2. Fallback check for unlinked transactions (e.g. manually created before first sync)
+                if (!$existing) {
+                    $existing = Transaction::where('user_id', $account->user_id)
+                        ->where('bank_account_id', $account->id)
+                        ->where('booked_at', $bookedAt->format('Y-m-d'))
+                        ->where('amount', $amount)
+                        ->where('description', $description)
+                        ->whereNull('nordigen_transaction_id')
+                        ->first();
+
+                    if ($existing) {
+                        // Attach transaction ID to prevent future duplicates without modifying user data
+                        $existing->update(['nordigen_transaction_id' => $txId]);
+                    }
+                }
+
+                // 3. If transaction already exists, do NOT overwrite any user data (amount, date, category, description, etc.)
+                if ($existing) {
+                    $skipped++;
+                    continue;
+                }
+
                 // Merchant: creditor name for debits, debtor name for credits
                 $merchantName = $tx['creditor_name'] ?? $tx['creditorName']
                     ?? (is_array($tx['creditor'] ?? null) ? ($tx['creditor']['name'] ?? null) : null)
                     ?? $tx['debtor_name']  ?? $tx['debtorName']
                     ?? (is_array($tx['debtor']  ?? null) ? ($tx['debtor']['name']  ?? null) : null)
                     ?? null;
-                
-                $dateStr = $tx['booking_date'] ?? $tx['bookingDate'] ?? $tx['value_date'] ?? $tx['valueDate'] ?? Carbon::now()->toDateString();
-                $bookedAt = Carbon::parse($dateStr);
 
                 $type = $amount < 0 ? 'expense' : 'income';
 
-                // Evaluate auto-categorization
+                // Evaluate auto-categorization for new transactions
                 $categoryId = CategoryRuleEngine::classify([
                     'description' => $description,
                     'merchant_name' => $merchantName ?? $description,
                 ], $account->user_id);
 
-                // Upsert transaction in db
-                $existing = Transaction::where('nordigen_transaction_id', $txId)->first();
-
-                if ($existing) {
-                    $existing->update([
-                        'amount' => $amount,
-                        'currency' => $currency,
-                        'description' => $description,
-                        'merchant_name' => $merchantName,
-                        'booked_at' => $bookedAt,
-                        'type' => $type,
-                    ]);
-                    $updated++;
-                } else {
-                    Transaction::create([
-                        'user_id' => $account->user_id,
-                        'bank_account_id' => $account->id,
-                        'category_id' => $categoryId,
-                        'nordigen_transaction_id' => $txId,
-                        'amount' => $amount,
-                        'currency' => $currency,
-                        'description' => $description,
-                        'merchant_name' => $merchantName,
-                        'booked_at' => $bookedAt,
-                        'type' => $type,
-                        'is_reconciled' => false,
-                        'notes' => 'Sincronizado automaticamente via Enable Banking Open Banking',
-                    ]);
-                    $added++;
-                }
+                Transaction::create([
+                    'user_id' => $account->user_id,
+                    'bank_account_id' => $account->id,
+                    'category_id' => $categoryId,
+                    'nordigen_transaction_id' => $txId,
+                    'amount' => $amount,
+                    'currency' => $currency,
+                    'description' => $description,
+                    'merchant_name' => $merchantName,
+                    'booked_at' => $bookedAt,
+                    'type' => $type,
+                    'is_reconciled' => false,
+                    'notes' => 'Sincronizado automaticamente via Enable Banking Open Banking',
+                ]);
+                $added++;
             }
 
             DB::commit();
-            Log::info("Sync success for account ID: {$account->id}. Balance: {$balanceAmount}. Transactions added: {$added}, updated: {$updated}.");
+            Log::info("Sync success for account ID: {$account->id}. Balance: {$balanceAmount}. Transactions added: {$added}, skipped: {$skipped}.");
 
         } catch (\Exception $e) {
             DB::rollBack();
