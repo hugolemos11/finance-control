@@ -153,8 +153,11 @@ class SyncBankAccountJob implements ShouldQueue
                 if (!$existing) {
                     $existing = Transaction::where('user_id', $account->user_id)
                         ->where('bank_account_id', $account->id)
-                        ->where('booked_at', $bookedAt->format('Y-m-d'))
-                        ->where('amount', $amount)
+                        ->whereDate('booked_at', $bookedAt->format('Y-m-d'))
+                        ->where(function ($q) use ($amount) {
+                            $q->where('amount', $amount)
+                              ->orWhere('amount', sprintf('%.2f', $amount));
+                        })
                         ->where('description', $description)
                         ->whereNull('nordigen_transaction_id')
                         ->first();
