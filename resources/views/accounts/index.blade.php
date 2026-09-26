@@ -189,6 +189,7 @@
                                                    class="text-[10px] text-slate-400 file:mr-2 file:py-1 file:px-2 file:rounded-lg file:border-0 file:text-[10px] file:bg-slate-800 file:text-slate-300 hover:file:bg-slate-700 cursor-pointer">
                                             <button type="submit" class="custom-btn custom-btn-secondary text-[10px] py-1 px-2">Importar</button>
                                         </form>
+                                        <p class="text-[9px] text-slate-500 mt-1">Formatos suportados: Caixa Geral de Depósitos (Caixadirecta), Millennium bcp e BPI Net em ficheiro .CSV.</p>
                                     </div>
                                 </div>
                             </div>

@@ -367,30 +367,168 @@
     </div>
 
     {{-- Import CSV Modal --}}
-    <div id="modal-import-csv" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4">
-        <div class="absolute inset-0 bg-black/70 backdrop-blur-sm" onclick="document.getElementById('modal-import-csv').classList.add('hidden')"></div>
-        <div class="relative w-full max-w-md premium-card bg-slate-900/95 backdrop-blur-xl p-6 shadow-2xl ring-1 ring-white/10">
-            <h3 class="text-base font-bold text-slate-100 premium-font-display mb-1">Importar Transações</h3>
-            <p class="text-xs text-slate-400 mb-5">Carregue o extrato oficial da sua corretora em formato CSV.</p>
+    <div id="modal-import-csv" 
+         class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto"
+         x-data="{ 
+            broker: 'xtb', 
+            showGuide: true,
+            fileName: ''
+         }">
+        <div class="fixed inset-0 bg-black/75 backdrop-blur-sm transition-opacity" onclick="document.getElementById('modal-import-csv').classList.add('hidden')"></div>
+        <div class="relative w-full max-w-lg premium-card bg-slate-900/95 backdrop-blur-xl p-6 shadow-2xl ring-1 ring-white/10 my-8">
+            <div class="flex items-start justify-between mb-4">
+                <div>
+                    <h3 class="text-base font-bold text-slate-100 premium-font-display flex items-center gap-2">
+                        <span>📥 Importar Transações</span>
+                        <span class="text-[10px] px-2 py-0.5 rounded-full bg-teal-500/10 text-teal-400 border border-teal-500/20 font-sans font-medium">CSV</span>
+                    </h3>
+                    <p class="text-xs text-slate-400 mt-0.5">Carregue o extrato exportado da sua corretora para atualizar o seu portfólio.</p>
+                </div>
+                <button type="button" onclick="document.getElementById('modal-import-csv').classList.add('hidden')" class="text-slate-400 hover:text-slate-200 p-1">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+            </div>
+
             <form method="POST" action="{{ route('investments.import') }}" enctype="multipart/form-data" class="space-y-4">
                 @csrf
+                
+                {{-- Plataforma / Corretora Selector --}}
                 <div>
-                    <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Corretora / Plataforma *</label>
-                    <select name="broker" required class="w-full px-3 py-2 rounded-xl bg-slate-950/60 border border-[var(--border-glass)] text-slate-200 text-xs focus:outline-none focus:border-[var(--color-primary)] transition-colors">
-                        <option value="degiro">DEGIRO (Extrato de Transações)</option>
-                        <option value="xtb">XTB (Histórico / Relatório de Caixa)</option>
-                        <option value="revolut">Revolut (Plano Flexível / Contas de Poupança)</option>
-                    </select>
+                    <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">Corretora / Plataforma *</label>
+                    <div class="grid grid-cols-3 gap-2">
+                        <button type="button" 
+                                @click="broker = 'xtb'" 
+                                :class="broker === 'xtb' ? 'bg-teal-500/20 border-teal-500 text-teal-300 font-semibold shadow-sm shadow-teal-500/10' : 'bg-slate-950/60 border-[var(--border-glass)] text-slate-400 hover:text-slate-200'"
+                                class="px-3 py-2 rounded-xl border text-xs text-center transition-all flex flex-col items-center gap-1">
+                            <span class="text-sm">📈</span>
+                            <span>XTB</span>
+                        </button>
+                        <button type="button" 
+                                @click="broker = 'degiro'" 
+                                :class="broker === 'degiro' ? 'bg-teal-500/20 border-teal-500 text-teal-300 font-semibold shadow-sm shadow-teal-500/10' : 'bg-slate-950/60 border-[var(--border-glass)] text-slate-400 hover:text-slate-200'"
+                                class="px-3 py-2 rounded-xl border text-xs text-center transition-all flex flex-col items-center gap-1">
+                            <span class="text-sm">🏛️</span>
+                            <span>DEGIRO</span>
+                        </button>
+                        <button type="button" 
+                                @click="broker = 'revolut'" 
+                                :class="broker === 'revolut' ? 'bg-teal-500/20 border-teal-500 text-teal-300 font-semibold shadow-sm shadow-teal-500/10' : 'bg-slate-950/60 border-[var(--border-glass)] text-slate-400 hover:text-slate-200'"
+                                class="px-3 py-2 rounded-xl border text-xs text-center transition-all flex flex-col items-center gap-1">
+                            <span class="text-sm">💳</span>
+                            <span>Revolut</span>
+                        </button>
+                    </div>
+                    <input type="hidden" name="broker" :value="broker">
                 </div>
+
+                {{-- Interactive Step-by-Step Tutorial Box --}}
+                <div class="rounded-xl border border-teal-500/20 bg-slate-950/70 p-3.5 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-2 text-xs font-bold text-teal-400">
+                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                            <span x-text="broker === 'xtb' ? 'Como exportar o extrato da XTB (xStation 5):' : (broker === 'degiro' ? 'Como exportar o extrato da DEGIRO:' : 'Como exportar o extrato da Revolut:')"></span>
+                        </div>
+                        <button type="button" @click="showGuide = !showGuide" class="text-[10px] text-slate-400 hover:text-slate-200 underline">
+                            <span x-text="showGuide ? 'Ocultar' : 'Ver passos'"></span>
+                        </button>
+                    </div>
+
+                    <div x-show="showGuide" x-transition class="text-[11px] text-slate-300 space-y-2 pt-1">
+                        {{-- XTB Tutorial --}}
+                        <div x-show="broker === 'xtb'" class="space-y-1.5">
+                            <div class="flex items-start gap-2">
+                                <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">1</span>
+                                <div>Aceda à plataforma web <strong class="text-slate-100">xStation 5</strong> da XTB (<span class="font-mono text-[10px] text-teal-300">xstation5.xtb.com</span>) ou app de computador.</div>
+                            </div>
+                            <div class="flex items-start gap-2">
+                                <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">2</span>
+                                <div>No painel inferior, clique no separador <strong class="text-slate-100">"Histórico"</strong> e selecione <strong class="text-slate-100">"Posições Fechadas"</strong> (ou "Operações de Caixa" para dividendos e depósitos).</div>
+                            </div>
+                            <div class="flex items-start gap-2">
+                                <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">3</span>
+                                <div>Defina o intervalo de datas pretendido (ex: <em class="text-teal-300">Este Ano</em>, <em class="text-teal-300">Últimos 12 meses</em> ou personalizado no calendário).</div>
+                            </div>
+                            <div class="flex items-start gap-2">
+                                <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">4</span>
+                                <div>Clique com o botão direito na tabela de ordens ou no ícone de exportação (canto superior direito da tabela) e selecione <strong class="text-teal-400">Exportar Relatório → Formato CSV</strong>.</div>
+                            </div>
+                            <div class="flex items-start gap-2">
+                                <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">5</span>
+                                <div>Carregue o ficheiro <strong class="text-slate-100">.csv</strong> descarregado no campo abaixo.</div>
+                            </div>
+                        </div>
+
+                        {{-- DEGIRO Tutorial --}}
+                        <div x-show="broker === 'degiro'" class="space-y-1.5">
+                            <div class="flex items-start gap-2">
+                                <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">1</span>
+                                <div>Inicie sessão na sua conta da <strong class="text-slate-100">DEGIRO</strong> no navegador.</div>
+                            </div>
+                            <div class="flex items-start gap-2">
+                                <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">2</span>
+                                <div>No menu lateral esquerdo, clique em <strong class="text-slate-100">"Atividade"</strong> e depois em <strong class="text-slate-100">"Transações"</strong>.</div>
+                            </div>
+                            <div class="flex items-start gap-2">
+                                <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">3</span>
+                                <div>Defina o intervalo de datas que pretende importar no topo da tabela.</div>
+                            </div>
+                            <div class="flex items-start gap-2">
+                                <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">4</span>
+                                <div>No canto superior direito da tabela, clique no botão <strong class="text-teal-400">"Exportar"</strong> e escolha a opção <strong class="text-teal-400">CSV</strong>.</div>
+                            </div>
+                            <div class="flex items-start gap-2">
+                                <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">5</span>
+                                <div>Carregue o ficheiro <strong class="text-slate-100">.csv</strong> descarregado no campo abaixo.</div>
+                            </div>
+                        </div>
+
+                        {{-- Revolut Tutorial --}}
+                        <div x-show="broker === 'revolut'" class="space-y-1.5">
+                            <div class="flex items-start gap-2">
+                                <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">1</span>
+                                <div>Abra a app <strong class="text-slate-100">Revolut</strong> e aceda a <strong class="text-slate-100">"Poupanças & Fundos"</strong> (ou "Conta Flexível").</div>
+                            </div>
+                            <div class="flex items-start gap-2">
+                                <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">2</span>
+                                <div>Toque na Conta Flexível (ex: EUR) pretendida.</div>
+                            </div>
+                            <div class="flex items-start gap-2">
+                                <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">3</span>
+                                <div>Toque no botão <strong class="text-slate-100">"..." (Mais)</strong> ou diretamente em <strong class="text-slate-100">"Extrato"</strong>.</div>
+                            </div>
+                            <div class="flex items-start gap-2">
+                                <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">4</span>
+                                <div>Selecione o formato <strong class="text-teal-400">Excel / CSV</strong> e o período que deseja exportar.</div>
+                            </div>
+                            <div class="flex items-start gap-2">
+                                <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">5</span>
+                                <div>Toque em <strong class="text-slate-100">"Gerar"</strong>, guarde o ficheiro e carregue-o aqui.</div>
+                            </div>
+                        </div>
+
+                        <div class="mt-2 pt-2 border-t border-slate-800 text-[10px] text-slate-400 flex items-center gap-1.5">
+                            <span class="text-amber-400">💡</span>
+                            <span>Transações já existentes são ignoradas automaticamente, pelo que pode importar sem risco de duplicações.</span>
+                        </div>
+                    </div>
+                </div>
+
+                {{-- File Input --}}
                 <div>
                     <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Ficheiro CSV *</label>
                     <input type="file" name="csv_file" required accept=".csv,.txt"
-                           class="w-full px-3 py-2 rounded-xl bg-slate-950/60 border border-[var(--border-glass)] text-slate-100 text-xs focus:outline-none focus:border-[var(--color-primary)] transition-colors">
+                           @change="fileName = $event.target.files[0] ? $event.target.files[0].name : ''"
+                           class="w-full px-3 py-2 rounded-xl bg-slate-950/60 border border-[var(--border-glass)] text-slate-100 text-xs focus:outline-none focus:border-[var(--color-primary)] transition-colors file:mr-3 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-teal-500/20 file:text-teal-300 hover:file:bg-teal-500/30 file:cursor-pointer">
+                    <p x-show="fileName" class="text-[10px] text-teal-400 mt-1 flex items-center gap-1">
+                        <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
+                        <span x-text="'Ficheiro selecionado: ' + fileName"></span>
+                    </p>
                 </div>
+
                 <div class="flex gap-3 pt-2">
                     <button type="button" onclick="document.getElementById('modal-import-csv').classList.add('hidden')"
                             class="custom-btn custom-btn-secondary flex-1 text-xs py-2">Cancelar</button>
-                    <button type="submit" class="custom-btn custom-btn-primary flex-1 text-xs py-2">Importar</button>
+                    <button type="submit" class="custom-btn custom-btn-primary flex-1 text-xs py-2">Importar Transações</button>
                 </div>
             </form>
         </div>
