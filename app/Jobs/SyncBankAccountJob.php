@@ -91,11 +91,13 @@ class SyncBankAccountJob implements ShouldQueue
 
             // 2. Fetch transactions in range
             $latestTx = Transaction::where('bank_account_id', $account->id)
+                ->whereNotNull('nordigen_transaction_id')
+                ->where('booked_at', '<=', Carbon::now())
                 ->orderBy('booked_at', 'desc')
                 ->first();
 
             $dateFrom = $latestTx
-                ? Carbon::parse($latestTx->booked_at)->subDays(3)
+                ? Carbon::parse($latestTx->booked_at)->subDays(7)
                 : Carbon::now()->subDays(config('finance.sync_days_back', 90));
             $dateTo = Carbon::now();
 

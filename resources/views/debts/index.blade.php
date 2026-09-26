@@ -645,10 +645,17 @@
                         <select name="transaction_id" :required="paymentType === 'link'" x-model="transactionId"
                                 class="w-full px-3 py-2 rounded-xl bg-slate-950/60 border border-[var(--border-glass)] text-slate-200 text-xs focus:outline-none focus:border-[var(--color-primary)] transition-colors">
                             <option value="">-- Selecione uma despesa recente --</option>
-                            @foreach($unlinkedTransactions as $tx)
-                                <option value="{{ $tx['id'] }}">
-                                    {{ \Carbon\Carbon::parse($tx['booked_at'])->format('d M') }} — {{ $tx['description'] }} ({{ number_format($tx['amount'], 2, ',', '.') }} €) [{{ $tx['account_name'] }}]
-                                </option>
+                            @php
+                                $groupedTxs = collect($unlinkedTransactions)->groupBy('month_label');
+                            @endphp
+                            @foreach($groupedTxs as $monthName => $txs)
+                                <optgroup label="{{ ucfirst($monthName) }}">
+                                    @foreach($txs as $tx)
+                                        <option value="{{ $tx['id'] }}">
+                                            {{ \Carbon\Carbon::parse($tx['booked_at'])->format('d M') }} — {{ $tx['description'] }} (-{{ number_format(abs($tx['amount']), 2, ',', '.') }} €) [{{ $tx['account_name'] }}]
+                                        </option>
+                                    @endforeach
+                                </optgroup>
                             @endforeach
                         </select>
                         <p class="text-[9px] text-slate-500 mt-2">

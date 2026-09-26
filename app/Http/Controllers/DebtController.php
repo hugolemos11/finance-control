@@ -23,9 +23,13 @@ class DebtController extends Controller
 
         $unlinkedTransactions = \App\Models\Transaction::where('user_id', $userId)
             ->whereNull('debt_id')
-            ->where('type', 'expense')
+            ->where(function ($q) {
+                $q->where('type', 'expense')
+                  ->orWhere('amount', '<', 0);
+            })
+            ->with('bankAccount')
             ->orderBy('booked_at', 'desc')
-            ->take(30)
+            ->take(300)
             ->get();
 
         return view('debts.index', [
@@ -63,6 +67,7 @@ class DebtController extends Controller
                 'amount' => (float) $t->amount,
                 'booked_at' => $t->booked_at->format('Y-m-d'),
                 'account_name' => $t->bankAccount->name ?? 'Conta Desconhecida',
+                'month_label' => $t->booked_at->locale('pt')->translatedFormat('F Y'),
             ]),
         ]);
     }
