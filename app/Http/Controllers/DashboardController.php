@@ -81,9 +81,8 @@ class DashboardController extends Controller
                     ->where('category_id', $budget->category_id)
                     ->where('type', 'expense')
                     ->whereBetween('booked_at', [$startOfMonth, $endOfMonth])
-                    ->sum('amount');
+                    ->sum(DB::raw('ABS(amount)'));
 
-                $spent = abs($spent);
                 $percent = $budget->amount > 0 ? min(round(($spent / $budget->amount) * 100), 200) : 0;
 
                 return [
@@ -131,17 +130,17 @@ class DashboardController extends Controller
             $income = (float) Transaction::where('user_id', $userId)
                 ->where('type', 'income')
                 ->whereBetween('booked_at', [$monthStart->format('Y-m-d'), $monthEnd->format('Y-m-d')])
-                ->sum('amount');
+                ->sum(DB::raw('ABS(amount)'));
 
             $expense = (float) Transaction::where('user_id', $userId)
                 ->where('type', 'expense')
                 ->whereBetween('booked_at', [$monthStart->format('Y-m-d'), $monthEnd->format('Y-m-d')])
-                ->sum('amount');
+                ->sum(DB::raw('ABS(amount)'));
 
             $cashflowData[] = [
                 'label' => $monthStart->translatedFormat('M y'),
-                'income' => abs($income),
-                'expense' => abs($expense),
+                'income' => $income,
+                'expense' => $expense,
             ];
         }
 
@@ -153,7 +152,7 @@ class DashboardController extends Controller
         $expensesByCategory = Transaction::where('user_id', $userId)
             ->where('type', 'expense')
             ->whereBetween('booked_at', [$startOfMonth, $endOfMonth])
-            ->select('category_id', DB::raw('SUM(amount) as total_amount'))
+            ->select('category_id', DB::raw('SUM(ABS(amount)) as total_amount'))
             ->groupBy('category_id')
             ->with('category')
             ->get()
@@ -163,7 +162,7 @@ class DashboardController extends Controller
                     'category_name' => $category ? $category->name : 'Sem Categoria',
                     'category_color' => $category ? $category->color : '#9CA3AF',
                     'category_icon' => $category ? $category->icon : '❓',
-                    'total_amount' => abs((float) $item->total_amount),
+                    'total_amount' => (float) $item->total_amount,
                 ];
             })
             ->values();
@@ -172,15 +171,13 @@ class DashboardController extends Controller
         $selectedIncome = (float) Transaction::where('user_id', $userId)
             ->where('type', 'income')
             ->whereBetween('booked_at', [$startOfMonth, $endOfMonth])
-            ->sum('amount');
+            ->sum(DB::raw('ABS(amount)'));
 
         $selectedExpense = (float) Transaction::where('user_id', $userId)
             ->where('type', 'expense')
             ->whereBetween('booked_at', [$startOfMonth, $endOfMonth])
-            ->sum('amount');
+            ->sum(DB::raw('ABS(amount)'));
 
-        $selectedIncome = abs($selectedIncome);
-        $selectedExpense = abs($selectedExpense);
         $monthBalance = $selectedIncome - $selectedExpense;
 
         $incomeTransactions = Transaction::where('user_id', $userId)

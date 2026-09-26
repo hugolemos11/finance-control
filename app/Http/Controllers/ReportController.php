@@ -29,15 +29,13 @@ class ReportController extends Controller
             $income = (float) Transaction::where('user_id', $userId)
                 ->where('type', 'income')
                 ->whereBetween('booked_at', [$start->format('Y-m-d'), $end->format('Y-m-d')])
-                ->sum('amount');
+                ->sum(DB::raw('ABS(amount)'));
 
             $expense = (float) Transaction::where('user_id', $userId)
                 ->where('type', 'expense')
                 ->whereBetween('booked_at', [$start->format('Y-m-d'), $end->format('Y-m-d')])
-                ->sum('amount');
+                ->sum(DB::raw('ABS(amount)'));
 
-            $income = abs($income);
-            $expense = abs($expense);
             $savings = $income - $expense;
             $savingsRate = $income > 0 ? round(($savings / $income) * 100, 2) : 0.0;
 

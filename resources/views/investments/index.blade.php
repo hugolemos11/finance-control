@@ -41,7 +41,7 @@
 
     {{-- Summary --}}
     @if(count($investments) > 0)
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
             <div class="premium-card bg-teal-500/10 border-teal-500/20 p-4">
                 <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Valor Atual</div>
                 <div class="text-xl font-bold text-teal-400 premium-font-display">€ {{ number_format($totalValue, 2, ',', '.') }}</div>
@@ -56,6 +56,14 @@
                     {{ $totalGainLoss >= 0 ? '+' : '' }}€ {{ number_format($totalGainLoss, 2, ',', '.') }}
                     <span class="text-xs font-normal">({{ $totalGainLoss >= 0 ? '+' : '' }}{{ number_format($totalGainLossPct, 2) }}%)</span>
                 </div>
+            </div>
+            <div class="premium-card bg-slate-900/40 p-4 flex flex-col justify-between">
+                <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Cotações Automáticas</div>
+                <div class="flex items-center gap-2">
+                    <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                    <span class="text-xs font-semibold text-slate-200">Mercados Sincronizados</span>
+                </div>
+                <div class="text-[10px] text-slate-500 mt-1">Cotações atualizadas em segundo plano</div>
             </div>
         </div>
     @endif
@@ -90,11 +98,17 @@
                                     <div class="text-sm font-bold text-slate-200 truncate">{{ $inv['name'] }}</div>
                                     <div class="text-[10px] text-slate-500 flex flex-wrap items-center gap-2">
                                         <span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">{{ $typeLabels[$inv['type']] ?? $inv['type'] }}</span>
-                                        @if($inv['ticker']) <span class="font-mono">{{ $inv['ticker'] }}</span> @endif
+                                        @if($inv['ticker']) <span class="font-mono text-slate-300 font-semibold">{{ $inv['ticker'] }}</span> @endif
                                         <span>{{ number_format($inv['units'], 4) }} un.</span>
                                         @if($inv['interest_rate'] !== null)
                                             <span class="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 font-semibold">
                                                 {{ number_format($inv['interest_rate'] * 100, 2) }}% a.a.
+                                            </span>
+                                        @endif
+                                        @if($inv['has_live_price'])
+                                            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-teal-500/10 text-teal-400 text-[9px] font-semibold border border-teal-500/20" title="Cotação atualizada automaticamente às {{ $inv['price_updated_at'] }}">
+                                                <span class="w-1.5 h-1.5 rounded-full bg-teal-400 animate-pulse"></span>
+                                                Auto ({{ $inv['price_updated_at_humans'] }})
                                             </span>
                                         @endif
                                     </div>
@@ -157,7 +171,7 @@
                         @endif
 
                         {{-- Mini details --}}
-                        <div class="mt-3 pt-3 border-t border-[var(--border-glass)] grid grid-cols-3 gap-2 text-center">
+                        <div class="mt-3 pt-3 border-t border-[var(--border-glass)] grid grid-cols-3 sm:grid-cols-4 gap-2 text-center">
                             <div>
                                 <div class="text-[10px] text-slate-500">Preço Médio</div>
                                 <div class="text-xs font-semibold text-slate-300">€ {{ number_format($inv['avg_buy_price'], 4, ',', '.') }}</div>
@@ -169,6 +183,12 @@
                             <div>
                                 <div class="text-[10px] text-slate-500">Custo Total</div>
                                 <div class="text-xs font-semibold text-slate-300">€ {{ number_format($inv['total_cost'], 2, ',', '.') }}</div>
+                            </div>
+                            <div class="hidden sm:block">
+                                <div class="text-[10px] text-slate-500">Lucro / Prejuízo</div>
+                                <div class="text-xs font-bold {{ $inv['gain_loss'] >= 0 ? 'text-emerald-400' : 'text-rose-400' }}">
+                                    {{ $inv['gain_loss'] >= 0 ? '+' : '' }}€ {{ number_format($inv['gain_loss'], 2, ',', '.') }}
+                                </div>
                             </div>
                         </div>
                     </div>

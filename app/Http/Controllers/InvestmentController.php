@@ -14,9 +14,39 @@ use Illuminate\View\View;
 
 class InvestmentController extends Controller
 {
-    public function index(Request $request): View
+    public function index(Request $request, StockPriceService $priceService): View
     {
         $userId = $request->user()->id;
+
+        // Auto-sync market prices if any tracked asset has stale prices (> 6 hours old or never updated)
+        $staleInvestments = Investment::where('user_id', $userId)
+            ->whereNotNull('ticker')
+            ->where('ticker', '!=', '')
+            ->where('units', '>', 0)
+            ->where(function ($q) {
+                $q->whereNull('price_updated_at')
+                  ->orWhere('price_updated_at', '<', now()->subHours(6));
+            })
+            ->get();
+
+        if ($staleInvestments->isNotEmpty()) {
+            foreach ($staleInvestments as $staleInv) {
+                if (str_starts_with($staleInv->ticker, 'REV_FLEX_')) {
+                    continue;
+                }
+                try {
+                    $price = $priceService->getPrice($staleInv->ticker, $staleInv->type, $staleInv->currency);
+                    if ($price > 0) {
+                        $staleInv->update([
+                            'current_price' => $price,
+                            'price_updated_at' => now(),
+                        ]);
+                    }
+                } catch (\Exception $e) {
+                    // Ignore transient network errors to avoid blocking page load
+                }
+            }
+        }
 
         $investments = Investment::where('user_id', $userId)
             ->with(['transactions' => fn($q) => $q->orderBy('transacted_at', 'desc')])
@@ -28,11 +58,11 @@ class InvestmentController extends Controller
             $gainLoss = $currentValue - $totalCost;
             $gainLossPercent = $totalCost > 0 ? ($gainLoss / $totalCost) * 100 : 0.0;
 
-            // Determine if the asset has been held for some time and needs attention (profit/expense alert)
+            $hasLivePrice = !empty($inv->ticker) && !str_starts_with($inv->ticker, 'REV_FLEX_');
             $needsUpdate = false;
             $needsUpdateReason = '';
             $lastTx = $inv->transactions->first();
-            $lastTxDate = $lastTx ? $inv->transactions->first()->transacted_at : null;
+            $lastTxDate = $lastTx ? $lastTx->transacted_at : null;
 
             if ($inv->units > 0) {
                 if ($inv->interest_rate > 0) {
@@ -45,12 +75,12 @@ class InvestmentController extends Controller
                         $needsUpdate = true;
                         $needsUpdateReason = 'Lembre-se de registar os juros / rendimentos acumulados deste mês.';
                     }
-                } else {
-                    // Regular stock/ETF
+                } elseif (!$hasLivePrice) {
+                    // Only warn for manual assets without automatic live market pricing
                     $lastInteraction = $inv->price_updated_at ?? $lastTxDate ?? $inv->created_at;
-                    if ($lastInteraction->diffInDays(now()) >= 30) {
+                    if ($lastInteraction && $lastInteraction->diffInDays(now()) >= 30) {
                         $needsUpdate = true;
-                        $needsUpdateReason = 'Preço ou transações sem atualizações há mais de 30 dias.';
+                        $needsUpdateReason = 'Ativo manual sem atualização de valor há mais de 30 dias.';
                     }
                 }
             }
@@ -69,6 +99,9 @@ class InvestmentController extends Controller
                 'gain_loss_percent' => round($gainLossPercent, 2),
                 'currency' => $inv->currency,
                 'interest_rate' => $inv->interest_rate ? (float) $inv->interest_rate : null,
+                'has_live_price' => $hasLivePrice,
+                'price_updated_at' => $inv->price_updated_at ? $inv->price_updated_at->format('d/m/Y H:i') : null,
+                'price_updated_at_humans' => $inv->price_updated_at ? $inv->price_updated_at->diffForHumans() : 'Nunca',
                 'needs_update' => $needsUpdate,
                 'needs_update_reason' => $needsUpdateReason,
                 'transactions' => $inv->transactions->map(fn($t) => [
@@ -83,11 +116,13 @@ class InvestmentController extends Controller
             ];
         });
 
-        // Calculate chart data: Allocation by Asset (only assets with units > 0)
-        $allocationByAsset = $mappedInvestments->filter(fn($i) => $i['units'] > 0)->map(fn($i) => [
-            'label' => $i['ticker'] ?? $i['name'],
-            'value' => $i['current_value'],
-        ])->values()->all();
+        // Calculate chart data: Allocation by Asset (grouped to avoid duplicate ticker legends)
+        $allocationByAsset = $mappedInvestments->filter(fn($i) => $i['units'] > 0)
+            ->groupBy(fn($i) => $i['ticker'] ? $i['ticker'] : $i['name'])
+            ->map(fn($group, $label) => [
+                'label' => $label,
+                'value' => (float) $group->sum('current_value'),
+            ])->values()->all();
 
         // Calculate chart data: Allocation by Type (only types with total value > 0)
         $allocationByType = $mappedInvestments->filter(fn($i) => $i['units'] > 0)
@@ -104,12 +139,14 @@ class InvestmentController extends Controller
                 'value' => $group->sum('current_value'),
             ])->values()->all();
 
-        // Calculate cost vs value comparison (only assets with units > 0)
-        $costVsValue = $mappedInvestments->filter(fn($i) => $i['units'] > 0)->map(fn($i) => [
-            'label' => $i['ticker'] ?? $i['name'],
-            'cost' => $i['total_cost'],
-            'value' => $i['current_value'],
-        ])->values()->all();
+        // Calculate cost vs value comparison (grouped to avoid duplicate bars)
+        $costVsValue = $mappedInvestments->filter(fn($i) => $i['units'] > 0)
+            ->groupBy(fn($i) => $i['ticker'] ? $i['ticker'] : $i['name'])
+            ->map(fn($group, $label) => [
+                'label' => $label,
+                'cost' => (float) $group->sum('total_cost'),
+                'value' => (float) $group->sum('current_value'),
+            ])->values()->all();
 
         $accounts = \App\Models\BankAccount::where('user_id', $userId)
             ->where('is_active', true)

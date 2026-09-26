@@ -98,6 +98,12 @@ class TransactionController extends Controller
 
         $account = BankAccount::where('user_id', $userId)->findOrFail($validated['bank_account_id']);
 
+        if ($validated['type'] === 'expense') {
+            $validated['amount'] = -abs((float) $validated['amount']);
+        } elseif ($validated['type'] === 'income') {
+            $validated['amount'] = abs((float) $validated['amount']);
+        }
+
         $transaction = Transaction::create(array_merge($validated, [
             'user_id' => $userId,
             'currency' => $account->currency,
@@ -128,6 +134,12 @@ class TransactionController extends Controller
             'type' => 'required|in:income,expense,transfer',
             'notes' => 'nullable|string',
         ]);
+
+        if ($validated['type'] === 'expense') {
+            $validated['amount'] = -abs((float) $validated['amount']);
+        } elseif ($validated['type'] === 'income') {
+            $validated['amount'] = abs((float) $validated['amount']);
+        }
 
         $transaction->update($validated);
         $transaction->refresh();
