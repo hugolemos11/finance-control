@@ -302,20 +302,18 @@ class DebtController extends Controller
             abort(403);
         }
 
-        $validated = $request->validate([
-            'payment_type' => 'required|in:link,manual',
-            'transaction_id' => 'required_if:payment_type,link|exists:transactions,id',
-            'amount' => 'required_if:payment_type,manual|numeric|min:0.01',
-            'bank_account_id' => 'required_if:payment_type,manual|exists:bank_accounts,id',
-            'booked_at' => 'required_if:payment_type,manual|date',
-        ]);
+        $paymentType = $request->input('payment_type');
 
-        if ($request->input('payment_type') === 'link') {
+        if ($paymentType === 'link') {
+            $validated = $request->validate([
+                'payment_type' => 'required|in:link,manual',
+                'transaction_id' => [
+                    'required',
+                    \Illuminate\Validation\Rule::exists('transactions', 'id')->where('user_id', auth()->id()),
+                ],
+            ]);
+
             $transaction = \App\Models\Transaction::findOrFail($validated['transaction_id']);
-            
-            if ($transaction->user_id !== auth()->id()) {
-                abort(403);
-            }
 
             $transaction->update([
                 'debt_id' => $debt->id,
@@ -327,6 +325,16 @@ class DebtController extends Controller
 
             return redirect()->back()->with('success', 'Pagamento associado e saldo atualizado com sucesso.');
         } else {
+            $validated = $request->validate([
+                'payment_type' => 'required|in:link,manual',
+                'amount' => 'required|numeric|min:0.01',
+                'bank_account_id' => [
+                    'required',
+                    \Illuminate\Validation\Rule::exists('bank_accounts', 'id')->where('user_id', auth()->id()),
+                ],
+                'booked_at' => 'required|date',
+            ]);
+
             $amount = (float) $validated['amount'];
             
             \App\Models\Transaction::create([

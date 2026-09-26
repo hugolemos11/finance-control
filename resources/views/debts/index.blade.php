@@ -642,7 +642,7 @@
                 <div x-show="paymentType === 'link'" class="space-y-4">
                     <div>
                         <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Escolher Despesa Bancária *</label>
-                        <select name="transaction_id" :required="paymentType === 'link'" x-model="transactionId"
+                        <select name="transaction_id" :required="paymentType === 'link'" :disabled="paymentType !== 'link'" x-model="transactionId"
                                 class="w-full px-3 py-2 rounded-xl bg-slate-950/60 border border-[var(--border-glass)] text-slate-200 text-xs focus:outline-none focus:border-[var(--color-primary)] transition-colors">
                             <option value="">-- Selecione uma despesa recente --</option>
                             @php
@@ -669,18 +669,18 @@
                     <div class="grid grid-cols-2 gap-3">
                         <div>
                             <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Valor Pago (€) *</label>
-                            <input type="number" name="amount" x-model="amount" step="0.01" min="0.01" :required="paymentType === 'manual'"
+                            <input type="number" name="amount" x-model="amount" step="0.01" min="0.01" :required="paymentType === 'manual'" :disabled="paymentType !== 'manual'"
                                    class="w-full px-3 py-2 rounded-xl bg-slate-950/60 border border-[var(--border-glass)] text-slate-100 text-xs focus:outline-none focus:border-[var(--color-primary)] transition-colors">
                         </div>
                         <div>
                             <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Data de Pagamento *</label>
-                            <input type="text" name="booked_at" x-ref="payBookedAt" x-model="bookedAt" :required="paymentType === 'manual'"
+                            <input type="text" name="booked_at" x-ref="payBookedAt" x-model="bookedAt" :required="paymentType === 'manual'" :disabled="paymentType !== 'manual'"
                                    class="w-full px-3 py-2 rounded-xl bg-slate-950/60 border border-[var(--border-glass)] text-slate-200 text-xs focus:outline-none focus:border-[var(--color-primary)] transition-colors">
                         </div>
                     </div>
                     <div>
                         <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Conta de Origem *</label>
-                        <select name="bank_account_id" :required="paymentType === 'manual'" x-model="bankAccountId"
+                        <select name="bank_account_id" :required="paymentType === 'manual'" :disabled="paymentType !== 'manual'" x-model="bankAccountId"
                                 class="w-full px-3 py-2 rounded-xl bg-slate-950/60 border border-[var(--border-glass)] text-slate-200 text-xs focus:outline-none focus:border-[var(--color-primary)] transition-colors">
                             <option value="">-- Selecione a conta --</option>
                             @foreach($accounts as $acc)
