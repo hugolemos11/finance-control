@@ -197,7 +197,11 @@ class InvestmentImportService
             $detectedBroker = $broker;
         }
 
-        $headers = array_map('trim', $lines[$headerIndex]);
+        $cleanHeaders = array_map('trim', $lines[$headerIndex]);
+        while (!empty($cleanHeaders) && end($cleanHeaders) === '') {
+            array_pop($cleanHeaders);
+        }
+        $headerCount = count($cleanHeaders);
         $dataRows = array_slice($lines, $headerIndex + 1);
 
         $totalCount = 0;
@@ -208,17 +212,41 @@ class InvestmentImportService
         $transactions = [];
 
         foreach ($dataRows as $row) {
-            if (empty($row) || count($row) < count($headers) || trim($row[0] ?? '') === '') {
+            // Skip rows with no text content
+            $hasContent = false;
+            foreach ($row as $cell) {
+                if (trim((string) $cell) !== '') {
+                    $hasContent = true;
+                    break;
+                }
+            }
+            if (!$hasContent) {
                 continue;
             }
 
-            // Pad row if shorter than headers
-            if (count($row) < count($headers)) {
-                $row = array_pad($row, count($headers), '');
+            // Pad or slice row to match headers count
+            if (count($row) < $headerCount) {
+                $row = array_pad($row, $headerCount, '');
+            } else {
+                $row = array_slice($row, 0, $headerCount);
             }
 
-            $mappedRow = array_combine($headers, array_map('trim', array_slice($row, 0, count($headers))));
+            $mappedRow = array_combine($cleanHeaders, array_map('trim', $row));
             
+            // Build normalized lowercase & accent-free lookup map
+            $rowMap = [];
+            foreach ($mappedRow as $k => $v) {
+                $rawKey = mb_strtolower(trim((string) $k));
+                $asciiKey = str_replace(
+                    ['á', 'à', 'ã', 'â', 'é', 'ê', 'í', 'ó', 'ô', 'õ', 'ú', 'ç'],
+                    ['a', 'a', 'a', 'a', 'e', 'e', 'i', 'o', 'o', 'o', 'u', 'c'],
+                    $rawKey
+                );
+                $val = trim((string) $v);
+                $rowMap[$rawKey] = $val;
+                $rowMap[$asciiKey] = $val;
+            }
+
             $ticker = '';
             $name = '';
             $transactedAt = null;
@@ -230,29 +258,31 @@ class InvestmentImportService
 
             if ($detectedBroker === 'degiro') {
                 // Degiro mapping
-                $dateStr = $mappedRow['Data'] ?? $mappedRow['Date'] ?? null;
+                $dateStr = $rowMap['data'] ?? $rowMap['date'] ?? null;
                 if (!$dateStr) continue;
 
                 $transactedAt = $this->parseDate($dateStr);
-                $name = $mappedRow['Produto'] ?? $mappedRow['Product'] ?? 'DEGIRO Asset';
-                $ticker = $mappedRow['ISIN'] ?? 'DEGIRO_ISIN';
+                $name = $rowMap['produto'] ?? $rowMap['product'] ?? 'DEGIRO Asset';
+                $ticker = $rowMap['isin'] ?? 'DEGIRO_ISIN';
                 
-                $qtyStr = $mappedRow['Quantidade'] ?? $mappedRow['Quantity'] ?? '0';
+                $qtyStr = $rowMap['quantidade'] ?? $rowMap['quantity'] ?? '0';
                 $rawQty = $this->normalizeAmount($qtyStr);
                 
-                // In Degiro, quantity determines direction
                 $units = abs($rawQty);
                 $type = $rawQty < 0 ? 'sell' : 'buy';
                 
-                $priceStr = $mappedRow['Preço'] ?? $mappedRow['Price'] ?? '0';
+                $priceStr = $rowMap['preco'] ?? $rowMap['price'] ?? '0';
                 $price = $this->normalizeAmount($priceStr);
 
-                $feeCol = $mappedRow['Taxas de transação e/ou custos de terceiros'] ?? $mappedRow['Transaction costs and/or third party costs'] ?? $mappedRow['Comissão'] ?? '0';
+                $feeCol = $rowMap['taxas de transacao e/ou custos de terceiros'] 
+                    ?? $rowMap['taxas de transação e/ou custos de terceiros'] 
+                    ?? $rowMap['transaction costs and/or third party costs'] 
+                    ?? $rowMap['comissao'] 
+                    ?? $rowMap['comissão'] 
+                    ?? '0';
                 $fees = abs($this->normalizeAmount($feeCol));
                 
-                // Dividends might be listed in account statements but transaction history is usually buy/sell. 
-                // Let's support description checks if available
-                $desc = $mappedRow['Descrição'] ?? $mappedRow['Description'] ?? '';
+                $desc = $rowMap['descricao'] ?? $rowMap['descrição'] ?? $rowMap['description'] ?? '';
                 if (stripos($desc, 'dividend') !== false || stripos($desc, 'dividendo') !== false) {
                     $type = 'dividend';
                 }
@@ -260,71 +290,72 @@ class InvestmentImportService
                 $notes = 'Importado de extrato DEGIRO';
 
             } elseif ($detectedBroker === 'xtb') {
-                // XTB mapping (supports both English and Portuguese exports)
-                $dateStr = $mappedRow['Open Time'] 
-                    ?? $mappedRow['Open time'] 
-                    ?? $mappedRow['Hora de abertura'] 
-                    ?? $mappedRow['Hora de Abertura'] 
-                    ?? $mappedRow['Tempo de abertura']
-                    ?? $mappedRow['Data de abertura']
-                    ?? $mappedRow['Time'] 
-                    ?? $mappedRow['Hora']
-                    ?? $mappedRow['Date'] 
-                    ?? $mappedRow['Data']
+                // XTB mapping (supports closed positions, open positions, cash operations)
+                $dateStr = $rowMap['open time'] 
+                    ?? $rowMap['time'] 
+                    ?? $rowMap['hora de abertura'] 
+                    ?? $rowMap['data de abertura'] 
+                    ?? $rowMap['tempo de abertura']
+                    ?? $rowMap['hora'] 
+                    ?? $rowMap['date'] 
+                    ?? $rowMap['data'] 
+                    ?? $rowMap['data/hora']
                     ?? null;
                 if (!$dateStr) continue;
 
                 $transactedAt = $this->parseDate($dateStr);
-                $ticker = $mappedRow['Instrument'] 
-                    ?? $mappedRow['Instrumento'] 
-                    ?? $mappedRow['Symbol'] 
-                    ?? $mappedRow['Símbolo'] 
+                $ticker = $rowMap['symbol'] 
+                    ?? $rowMap['simbolo'] 
+                    ?? $rowMap['instrument'] 
+                    ?? $rowMap['instrumento'] 
+                    ?? $rowMap['ativo'] 
+                    ?? $rowMap['ticker']
                     ?? 'XTB_ASSET';
-                $name = $ticker; // XTB uses symbols directly
+                $name = $ticker;
                 
-                $typeStr = strtolower($mappedRow['Type'] ?? $mappedRow['type'] ?? $mappedRow['Tipo'] ?? $mappedRow['tipo'] ?? 'buy');
-                if (strpos($typeStr, 'buy') !== false || strpos($typeStr, 'compra') !== false) {
+                $typeStr = mb_strtolower($rowMap['type'] ?? $rowMap['tipo'] ?? $rowMap['operacao'] ?? $rowMap['sentido'] ?? 'buy');
+                if (str_contains($typeStr, 'buy') || str_contains($typeStr, 'compra')) {
                     $type = 'buy';
-                } elseif (strpos($typeStr, 'sell') !== false || strpos($typeStr, 'venda') !== false) {
+                } elseif (str_contains($typeStr, 'sell') || str_contains($typeStr, 'venda')) {
                     $type = 'sell';
                 } else {
                     continue; // Skip comments/other types
                 }
 
-                $qtyStr = $mappedRow['Volume'] ?? $mappedRow['Quantity'] ?? $mappedRow['Quantidade'] ?? '0';
+                $qtyStr = $rowMap['volume'] ?? $rowMap['quantity'] ?? $rowMap['quantidade'] ?? $rowMap['lotes'] ?? $rowMap['lots'] ?? '0';
                 $units = abs($this->normalizeAmount($qtyStr));
                 
-                $priceStr = $mappedRow['Open Price'] 
-                    ?? $mappedRow['Open price'] 
-                    ?? $mappedRow['Preço de abertura'] 
-                    ?? $mappedRow['Preço de Abertura']
-                    ?? $mappedRow['Price'] 
-                    ?? $mappedRow['Preço'] 
+                $priceStr = $rowMap['open price'] 
+                    ?? $rowMap['preco de abertura'] 
+                    ?? $rowMap['preco de compra']
+                    ?? $rowMap['price'] 
+                    ?? $rowMap['preco'] 
+                    ?? $rowMap['cotacao'] 
                     ?? '0';
                 $price = $this->normalizeAmount($priceStr);
 
-                $feeCol = $mappedRow['Commission'] ?? $mappedRow['Comissão'] ?? $mappedRow['Taxa'] ?? '0';
+                $feeCol = $rowMap['commission'] ?? $rowMap['comissao'] ?? $rowMap['taxa'] ?? $rowMap['taxas'] ?? '0';
                 $fees = abs($this->normalizeAmount($feeCol));
 
                 $notes = 'Importado de extrato XTB';
             } elseif ($detectedBroker === 'revolut') {
                 // Revolut mapping
-                $dateStr = $mappedRow['Completed Date'] ?? $mappedRow['Started Date'] ?? $mappedRow['Date'] ?? null;
+                $dateStr = $rowMap['completed date'] ?? $rowMap['started date'] ?? $rowMap['date'] ?? $rowMap['data'] ?? null;
                 if (!$dateStr) continue;
 
                 $transactedAt = $this->parseDate($dateStr);
-                $name = $mappedRow['Product'] ?? 'Revolut Flexible Account';
-                $currency = $mappedRow['Currency'] ?? 'EUR';
+                $name = $rowMap['product'] ?? $rowMap['produto'] ?? 'Revolut Flexible Account';
+                $currency = $rowMap['currency'] ?? $rowMap['moeda'] ?? 'EUR';
                 $ticker = 'REV_FLEX_' . strtoupper($currency);
                 
-                $amountStr = $mappedRow['Amount'] ?? '0';
+                $amountStr = $rowMap['amount'] ?? $rowMap['valor'] ?? '0';
                 $amount = $this->normalizeAmount($amountStr);
                 
-                $typeStr = strtoupper($mappedRow['Type'] ?? '');
-                $desc = strtolower($mappedRow['Description'] ?? '');
+                $typeStr = strtoupper($rowMap['type'] ?? $rowMap['tipo'] ?? '');
+                $desc = strtolower($rowMap['description'] ?? $rowMap['descricao'] ?? '');
                 
                 if (stripos($typeStr, 'INTEREST') !== false || stripos($desc, 'interest') !== false || stripos($desc, 'juros') !== false || stripos($typeStr, 'DIVIDEND') !== false) {
-                    $type = 'buy'; // Interest is reinvested, so it's a buy at 1.00
+                    $type = 'buy';
                     $units = abs($amount);
                     $price = 1.00;
                     $notes = 'Juros capitalizados Revolut';
@@ -340,7 +371,7 @@ class InvestmentImportService
                     $notes = 'Levantamento / Venda Revolut';
                 }
                 
-                $feeCol = $mappedRow['Fee'] ?? $mappedRow['Fees'] ?? '0';
+                $feeCol = $rowMap['fee'] ?? $rowMap['fees'] ?? $rowMap['taxa'] ?? '0';
                 $fees = abs($this->normalizeAmount($feeCol));
                 if (empty($notes)) {
                     $notes = 'Importado de extrato Revolut';

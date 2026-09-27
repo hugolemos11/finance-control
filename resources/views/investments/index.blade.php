@@ -438,23 +438,28 @@
                         <div x-show="broker === 'xtb'" class="space-y-1.5">
                             <div class="flex items-start gap-2">
                                 <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">1</span>
-                                <div>Aceda à plataforma web <strong class="text-slate-100">xStation 5</strong> da XTB (<span class="font-mono text-[10px] text-teal-300">xstation5.xtb.com</span>) ou app de computador.</div>
+                                <div>Aceda à plataforma web <strong class="text-slate-100">xStation 5</strong> da XTB (<span class="font-mono text-[10px] text-teal-300">xstation5.xtb.com</span>) ou app desktop.</div>
                             </div>
                             <div class="flex items-start gap-2">
                                 <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">2</span>
-                                <div>No painel inferior, clique no separador <strong class="text-slate-100">"Histórico"</strong> e selecione <strong class="text-slate-100">"Posições Fechadas"</strong> (ou "Operações de Caixa" para dividendos e depósitos).</div>
+                                <div>No painel inferior:
+                                    <ul class="list-disc list-inside mt-0.5 space-y-0.5 text-slate-400">
+                                        <li>Para importar os seus <strong class="text-slate-200">ativos atuais</strong> em carteira: clique em <strong class="text-teal-300">"Posições Abertas"</strong>.</li>
+                                        <li>Para importar o histórico completo: clique em <strong class="text-slate-200">"Histórico"</strong> → <strong class="text-teal-300">"Histórico de Ordens"</strong> (ou "Posições Fechadas" se já vendeu).</li>
+                                    </ul>
+                                </div>
                             </div>
                             <div class="flex items-start gap-2">
                                 <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">3</span>
-                                <div>Defina o intervalo de datas pretendido (ex: <em class="text-teal-300">Este Ano</em>, <em class="text-teal-300">Últimos 12 meses</em> ou personalizado no calendário).</div>
+                                <div>Verifique o filtro de tempo no topo da tabela (ex: selecione <strong class="text-slate-200">"Este Ano"</strong> ou defina as datas para incluir quando fez as compras).</div>
                             </div>
                             <div class="flex items-start gap-2">
                                 <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">4</span>
-                                <div>Clique com o botão direito na tabela de ordens ou no ícone de exportação (canto superior direito da tabela) e selecione <strong class="text-teal-400">Exportar Relatório → Formato CSV</strong>.</div>
+                                <div>Clique com o botão direito na tabela de ordens (ou no ícone de exportação no canto superior da tabela) e escolha <strong class="text-teal-400">Exportar → CSV ou Excel (.xlsx)</strong>.</div>
                             </div>
                             <div class="flex items-start gap-2">
                                 <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">5</span>
-                                <div>Carregue o ficheiro <strong class="text-slate-100">.csv</strong> descarregado no campo abaixo.</div>
+                                <div>Carregue o ficheiro obtido (<strong class="text-slate-100">.csv</strong> ou <strong class="text-slate-100">.xlsx</strong>) no campo abaixo.</div>
                             </div>
                         </div>
 
@@ -675,7 +680,25 @@
                                 color: '#94a3b8',
                                 font: { size: 9, family: 'Inter' },
                                 boxWidth: 10,
-                                padding: 10
+                                padding: 10,
+                                generateLabels: function(chart) {
+                                    const data = chart.data;
+                                    if (data.labels.length && data.datasets.length) {
+                                        const dataset = data.datasets[0];
+                                        const total = dataset.data.reduce((a, b) => a + Number(b), 0);
+                                        return data.labels.map((label, i) => {
+                                            const val = Number(dataset.data[i]);
+                                            const pct = total > 0 ? ((val / total) * 100).toFixed(1) : '0';
+                                            return {
+                                                text: `${label} (${pct}%)`,
+                                                fillStyle: dataset.backgroundColor[i % dataset.backgroundColor.length],
+                                                hidden: !chart.getDataVisibility(i),
+                                                index: i
+                                            };
+                                        });
+                                    }
+                                    return [];
+                                }
                             }
                         },
                         tooltip: {
@@ -685,7 +708,11 @@
                             titleColor: '#e2e8f0',
                             bodyColor: '#94a3b8',
                             callbacks: {
-                                label: ctx => ` ${ctx.label}: €${ctx.parsed.toLocaleString('pt-PT', {minimumFractionDigits: 2})}`
+                                label: function(ctx) {
+                                    const total = ctx.dataset.data.reduce((a, b) => a + Number(b), 0);
+                                    const pct = total > 0 ? ((ctx.parsed / total) * 100).toFixed(1) : '0';
+                                    return ` ${ctx.label}: €${ctx.parsed.toLocaleString('pt-PT', {minimumFractionDigits: 2})} (${pct}%)`;
+                                }
                             }
                         }
                     },

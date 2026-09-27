@@ -184,5 +184,21 @@ class InvestmentControllerTest extends TestCase
         $this->assertEquals(5, (float) $inv->units);
         $this->assertEquals(115.20, (float) $inv->avg_buy_price);
     }
+
+    public function test_import_empty_file_flashes_warning(): void
+    {
+        $user = User::factory()->create();
+
+        $csvContent = "Posição;Símbolo;Tipo;Volume;Hora de abertura;Preço de abertura;Comissão\n";
+        $file = \Illuminate\Http\UploadedFile::fake()->createWithContent('xtb_vazio.csv', $csvContent);
+
+        $response = $this->actingAs($user)->post(route('investments.import'), [
+            'broker' => 'xtb',
+            'csv_file' => $file,
+        ]);
+
+        $response->assertSessionHas('warning');
+        $response->assertRedirect();
+    }
 }
 

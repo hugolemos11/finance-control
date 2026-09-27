@@ -319,7 +319,21 @@ class InvestmentController extends Controller
 
         try {
             $summary = $importer->import($filePath, $request->user()->id, $request->broker);
-            return redirect()->back()->with('success', "Importação concluída! Total: {$summary['total']}, Importadas: {$summary['imported']}, Ignoradas (Duplicadas): {$summary['skipped']}.");
+
+            if ($summary['total'] === 0) {
+                return redirect()->back()->with('warning', 'O ficheiro foi lido, mas não continha transações válidas. Certifique-se de que exportou a aba correta com dados (ex.: na XTB, certifique-se de selecionar "Posições Abertas" ou "Histórico de Ordens" com o intervalo de datas pretendido).');
+            }
+
+            if ($summary['imported'] === 0 && $summary['skipped'] > 0) {
+                return redirect()->back()->with('warning', "Todas as transações do ficheiro ({$summary['skipped']}) já se encontravam registadas na sua carteira e foram ignoradas.");
+            }
+
+            $msg = "Importação concluída com sucesso! {$summary['imported']} transação(ões) registada(s).";
+            if ($summary['skipped'] > 0) {
+                $msg .= " ({$summary['skipped']} ignorada(s) por duplicação).";
+            }
+
+            return redirect()->back()->with('success', $msg);
         } catch (\Exception $e) {
             return redirect()->back()->withErrors(['csv_file' => 'Erro ao importar ficheiro: ' . $e->getMessage()]);
         }
