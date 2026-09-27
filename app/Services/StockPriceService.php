@@ -64,10 +64,15 @@ class StockPriceService
     protected function getStockPrice(string $ticker, string $targetCurrency): float
     {
         try {
+            $queryTicker = $ticker;
+            if (str_ends_with($queryTicker, '.US')) {
+                $queryTicker = substr($queryTicker, 0, -3);
+            }
+
             // Yahoo Finance chart API (public, no key required)
             $response = Http::withHeaders([
                 'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/58.0.3029.110 Safari/537.3'
-            ])->get("https://query1.finance.yahoo.com/v8/finance/chart/{$ticker}");
+            ])->get("https://query1.finance.yahoo.com/v8/finance/chart/{$queryTicker}");
 
             if ($response->successful()) {
                 $result = $response->json()['chart']['result'][0] ?? null;

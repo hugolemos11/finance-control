@@ -194,6 +194,32 @@ class InvestmentImportService
     }
 
     /**
+     * Normalize XTB ticker to standard symbol (e.g. NVDA.US -> NVDA, CARDANO -> ADA).
+     */
+    protected function normalizeXtbTicker(string $rawTicker): string
+    {
+        $t = strtoupper(trim($rawTicker));
+
+        $cryptoMap = [
+            'CARDANO' => 'ADA',
+            'BITCOIN' => 'BTC',
+            'ETHEREUM' => 'ETH',
+            'SOLANA' => 'SOL',
+            'RIPPLE' => 'XRP',
+            'POLKADOT' => 'DOT',
+            'DOGECOIN' => 'DOGE',
+            'AVALANCHE' => 'AVAX',
+            'CHAINLINK' => 'LINK',
+            'LITECOIN' => 'LTC',
+        ];
+        if (isset($cryptoMap[$t])) {
+            return $cryptoMap[$t];
+        }
+
+        return $t;
+    }
+
+    /**
      * Import investment transactions from CSV.
      */
     public function import(string $filePath, int $userId, string $broker): array
@@ -220,10 +246,13 @@ class InvestmentImportService
             }
         }
 
+        $sheets = [];
+
         if ($isXlsx) {
-            $lines = $this->parseXlsx($filePath);
+            $sheets = $this->parseXlsxSheets($filePath);
         } else {
             // Read CSV/TXT
+            $lines = [];
             $file = fopen($filePath, 'r');
             $sample = '';
             for ($i = 0; $i < 15 && !feof($file); $i++) {
@@ -251,273 +280,346 @@ class InvestmentImportService
                 $lines[] = $row;
             }
             fclose($file);
+
+            if (!empty($lines)) {
+                $sheets[] = [
+                    'name' => 'CSV',
+                    'rows' => $lines,
+                ];
+            }
         }
 
-        if (empty($lines)) {
+        if (empty($sheets)) {
             throw new \Exception("O ficheiro está vazio ou não contém dados legíveis.");
         }
 
-        // Find header row
-        $headerIndex = -1;
-        $detectedBroker = null;
-
-        foreach ($lines as $idx => $line) {
-            $cleanedLine = array_map('trim', $line);
-            $detected = $this->detectFormat($cleanedLine);
-            if ($detected) {
-                $headerIndex = $idx;
-                $detectedBroker = $detected;
+        // Check if workbook contains an "Open Positions" sheet
+        $hasOpenPositionsSheet = false;
+        foreach ($sheets as $s) {
+            $sName = mb_strtolower($s['name']);
+            if (str_contains($sName, 'open positions') || str_contains($sName, 'posicoes abertas') || str_contains($sName, 'posições abertas')) {
+                $hasOpenPositionsSheet = true;
                 break;
             }
         }
 
-        if ($headerIndex === -1) {
-            // Fallback: try parsing assuming row 0 or 1 is the header
-            $headerIndex = 0;
-            if (isset($lines[1]) && count($lines[1]) > count($lines[0])) {
-                $headerIndex = 1;
-            }
-            $detectedBroker = $broker;
-        }
-
-        $cleanHeaders = array_map('trim', $lines[$headerIndex]);
-        while (!empty($cleanHeaders) && end($cleanHeaders) === '') {
-            array_pop($cleanHeaders);
-        }
-        $headerCount = count($cleanHeaders);
-        $dataRows = array_slice($lines, $headerIndex + 1);
-
-        $totalCount = 0;
-        $importedCount = 0;
-        $skippedCount = 0;
-
-        // Collect rows and map them
         $transactions = [];
+        $knownNames = [];
 
-        foreach ($dataRows as $row) {
-            // Skip rows with no text content
-            $hasContent = false;
-            foreach ($row as $cell) {
-                if (trim((string) $cell) !== '') {
-                    $hasContent = true;
+        foreach ($sheets as $sheet) {
+            $sheetName = $sheet['name'];
+            $lines = $sheet['rows'];
+            if (empty($lines)) continue;
+
+            // In XTB workbooks with multiple sheets, if Open Positions is present, skip Cash Operations to avoid duplicate transactions
+            if ($hasOpenPositionsSheet && (stripos($sheetName, 'Cash Operations') !== false || stripos($sheetName, 'Operações de Caixa') !== false)) {
+                continue;
+            }
+
+            // Find header row in this sheet
+            $headerIndex = -1;
+            $detectedBroker = null;
+
+            foreach ($lines as $idx => $line) {
+                $cleanedLine = array_map('trim', $line);
+                $detected = $this->detectFormat($cleanedLine);
+                if ($detected) {
+                    $headerIndex = $idx;
+                    $detectedBroker = $detected;
                     break;
                 }
             }
-            if (!$hasContent) {
-                continue;
+
+            if ($headerIndex === -1) {
+                // If only 1 sheet in file, try row 0 or 1 as fallback
+                if (count($sheets) === 1) {
+                    $headerIndex = 0;
+                    if (isset($lines[1]) && count($lines[1]) > count($lines[0])) {
+                        $headerIndex = 1;
+                    }
+                    $detectedBroker = $broker;
+                } else {
+                    continue; // Skip sheets with no valid table headers
+                }
             }
 
-            // Pad or slice row to match headers count
-            if (count($row) < $headerCount) {
-                $row = array_pad($row, $headerCount, '');
-            } else {
-                $row = array_slice($row, 0, $headerCount);
+            $cleanHeaders = array_map('trim', $lines[$headerIndex]);
+            while (!empty($cleanHeaders) && end($cleanHeaders) === '') {
+                array_pop($cleanHeaders);
             }
+            $headerCount = count($cleanHeaders);
+            $dataRows = array_slice($lines, $headerIndex + 1);
 
-            $mappedRow = array_combine($cleanHeaders, array_map('trim', $row));
-            
-            // Build normalized lowercase & accent-free lookup map
-            $rowMap = [];
-            foreach ($mappedRow as $k => $v) {
-                $rawKey = mb_strtolower(trim((string) $k));
-                $asciiKey = str_replace(
-                    ['á', 'à', 'ã', 'â', 'é', 'ê', 'í', 'ó', 'ô', 'õ', 'ú', 'ç'],
-                    ['a', 'a', 'a', 'a', 'e', 'e', 'i', 'o', 'o', 'o', 'u', 'c'],
-                    $rawKey
-                );
-                $cleanKey = trim($asciiKey, " \t\n\r\0\x0B.:;");
-                $noSpaces = str_replace(' ', '', $asciiKey);
-                $val = trim((string) $v);
-                $rowMap[$rawKey] = $val;
-                $rowMap[$asciiKey] = $val;
-                $rowMap[$cleanKey] = $val;
-                $rowMap[$noSpaces] = $val;
-            }
-
-            $ticker = '';
-            $name = '';
-            $transactedAt = null;
-            $type = 'buy'; // buy, sell, dividend
-            $units = 0.0;
-            $price = 0.0;
-            $fees = 0.0;
-            $notes = '';
-
-            if ($detectedBroker === 'degiro') {
-                // Degiro mapping (supports both 'Transações' trade history and 'Carteira' portfolio snapshot)
-                $name = $rowMap['produto'] ?? $rowMap['product'] ?? 'DEGIRO Asset';
-
-                // Skip DEGIRO Cash Fund lines (e.g. CASH & CASH FUND & FTX CASH, FLATEX Cash Account)
-                if (stripos($name, 'CASH & CASH FUND') !== false || stripos($name, 'FLATEX') !== false || stripos($name, 'FTX CASH') !== false) {
+            foreach ($dataRows as $row) {
+                // Skip rows with no text content
+                $hasContent = false;
+                foreach ($row as $cell) {
+                    if (trim((string) $cell) !== '') {
+                        $hasContent = true;
+                        break;
+                    }
+                }
+                if (!$hasContent) {
                     continue;
                 }
 
-                $dateStr = $rowMap['data'] ?? $rowMap['date'] ?? null;
-                if ($dateStr) {
+                // Pad or slice row to match headers count
+                if (count($row) < $headerCount) {
+                    $row = array_pad($row, $headerCount, '');
+                } else {
+                    $row = array_slice($row, 0, $headerCount);
+                }
+
+                $mappedRow = array_combine($cleanHeaders, array_map('trim', $row));
+                
+                // Build normalized lowercase & accent-free lookup map
+                $rowMap = [];
+                foreach ($mappedRow as $k => $v) {
+                    $rawKey = mb_strtolower(trim((string) $k));
+                    $asciiKey = str_replace(
+                        ['á', 'à', 'ã', 'â', 'é', 'ê', 'í', 'ó', 'ô', 'õ', 'ú', 'ç'],
+                        ['a', 'a', 'a', 'a', 'e', 'e', 'i', 'o', 'o', 'o', 'u', 'c'],
+                        $rawKey
+                    );
+                    $cleanKey = trim($asciiKey, " \t\n\r\0\x0B.:;");
+                    $noSpaces = str_replace(' ', '', $asciiKey);
+                    $val = trim((string) $v);
+                    $rowMap[$rawKey] = $val;
+                    $rowMap[$asciiKey] = $val;
+                    $rowMap[$cleanKey] = $val;
+                    $rowMap[$noSpaces] = $val;
+                }
+
+                $ticker = '';
+                $name = '';
+                $transactedAt = null;
+                $type = 'buy'; // buy, sell, dividend
+                $units = 0.0;
+                $price = 0.0;
+                $fees = 0.0;
+                $notes = '';
+
+                if ($detectedBroker === 'degiro') {
+                    // Degiro mapping (supports both 'Transações' trade history and 'Carteira' portfolio snapshot)
+                    $name = $rowMap['produto'] ?? $rowMap['product'] ?? 'DEGIRO Asset';
+
+                    // Skip DEGIRO Cash Fund lines (e.g. CASH & CASH FUND & FTX CASH, FLATEX Cash Account)
+                    if (stripos($name, 'CASH & CASH FUND') !== false || stripos($name, 'FLATEX') !== false || stripos($name, 'FTX CASH') !== false) {
+                        continue;
+                    }
+
+                    $dateStr = $rowMap['data'] ?? $rowMap['date'] ?? null;
+                    if ($dateStr) {
+                        $transactedAt = $this->parseDate($dateStr);
+                    } else {
+                        // Carteira / Portfolio snapshot has no date column, use today
+                        $transactedAt = Carbon::now();
+                    }
+
+                    $rawTicker = $rowMap['ticker / isin'] 
+                        ?? $rowMap['ticker/isin']
+                        ?? $rowMap['isin'] 
+                        ?? $rowMap['ticker'] 
+                        ?? $rowMap['simbolo'] 
+                        ?? $rowMap['symbol'] 
+                        ?? '';
+
+                    // Extract or map ticker
+                    $ticker = $this->resolveTickerFromDegiro($rawTicker, $name);
+
+                    $qtyStr = $rowMap['quant.']
+                        ?? $rowMap['quant']
+                        ?? $rowMap['quantidade'] 
+                        ?? $rowMap['quantity'] 
+                        ?? $rowMap['volume']
+                        ?? '0';
+                    $rawQty = $this->normalizeAmount($qtyStr);
+                    
+                    $units = abs($rawQty);
+                    $type = $rawQty < 0 ? 'sell' : 'buy';
+
+                    // In DEGIRO 'Carteira', 'Valor em EUR' contains the total position converted to EUR
+                    $totalEurStr = $rowMap['valor em eur'] ?? $rowMap['value in eur'] ?? '';
+                    $totalEur = $this->normalizeAmount($totalEurStr);
+
+                    if ($units > 0 && $totalEur > 0) {
+                        $price = round($totalEur / $units, 4);
+                    } else {
+                        $priceStr = $rowMap['preco'] ?? $rowMap['price'] ?? '0';
+                        $price = $this->normalizeAmount($priceStr);
+                    }
+
+                    $feeCol = $rowMap['taxas de transacao e/ou custos de terceiros'] 
+                        ?? $rowMap['taxas de transação e/ou custos de terceiros'] 
+                        ?? $rowMap['transaction costs and/or third party costs'] 
+                        ?? $rowMap['comissao'] 
+                        ?? $rowMap['comissão'] 
+                        ?? $rowMap['taxa']
+                        ?? '0';
+                    $fees = abs($this->normalizeAmount($feeCol));
+                    
+                    $desc = $rowMap['descricao'] ?? $rowMap['descrição'] ?? $rowMap['description'] ?? '';
+                    if (stripos($desc, 'dividend') !== false || stripos($desc, 'dividendo') !== false) {
+                        $type = 'dividend';
+                    }
+
+                    $notes = $dateStr ? 'Importado de transações DEGIRO' : 'Importado de carteira DEGIRO';
+
+                } elseif ($detectedBroker === 'xtb') {
+                    // XTB mapping (supports closed positions, open positions, cash operations)
+                    $rawTicker = $rowMap['ticker'] 
+                        ?? $rowMap['symbol'] 
+                        ?? $rowMap['simbolo'] 
+                        ?? $rowMap['instrument'] 
+                        ?? $rowMap['instrumento'] 
+                        ?? $rowMap['ativo'] 
+                        ?? '';
+
+                    $ticker = $this->normalizeXtbTicker($rawTicker);
+
+                    // Remember friendly names from summary rows or instrument column
+                    $inst = $rowMap['instrument/position'] ?? $rowMap['instrument'] ?? $rowMap['instrumento'] ?? '';
+                    if (!empty($inst) && !is_numeric($inst) && stripos($inst, 'trades') === false && stripos($inst, 'plan') === false && stripos($inst, 'profit') === false) {
+                        $knownNames[$ticker] = $inst;
+                    }
+
+                    $typeStr = mb_strtolower($rowMap['type'] ?? $rowMap['tipo'] ?? $rowMap['operacao'] ?? $rowMap['sentido'] ?? '');
+                    if (str_contains($typeStr, 'buy') || str_contains($typeStr, 'compra')) {
+                        $type = 'buy';
+                    } elseif (str_contains($typeStr, 'sell') || str_contains($typeStr, 'venda')) {
+                        $type = 'sell';
+                    } else {
+                        continue; // Skip comments/summary/profit rows
+                    }
+
+                    $dateStr = $rowMap['open time (utc)']
+                        ?? $rowMap['open time'] 
+                        ?? $rowMap['opentime(utc)']
+                        ?? $rowMap['opentime']
+                        ?? $rowMap['time'] 
+                        ?? $rowMap['time (utc)']
+                        ?? $rowMap['hora de abertura'] 
+                        ?? $rowMap['data de abertura'] 
+                        ?? $rowMap['tempo de abertura']
+                        ?? $rowMap['hora'] 
+                        ?? $rowMap['date'] 
+                        ?? $rowMap['data'] 
+                        ?? $rowMap['data/hora']
+                        ?? null;
+
+                    if (!$dateStr) {
+                        foreach ($rowMap as $k => $v) {
+                            if (str_starts_with($k, 'open time') || str_starts_with($k, 'hora de abertura') || str_starts_with($k, 'data de abertura')) {
+                                $dateStr = $v;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (!$dateStr) continue;
+
                     $transactedAt = $this->parseDate($dateStr);
-                } else {
-                    // Carteira / Portfolio snapshot has no date column, use today
-                    $transactedAt = Carbon::now();
-                }
+                    $name = $knownNames[$ticker] ?? $ticker;
 
-                $rawTicker = $rowMap['ticker / isin'] 
-                    ?? $rowMap['ticker/isin']
-                    ?? $rowMap['isin'] 
-                    ?? $rowMap['ticker'] 
-                    ?? $rowMap['simbolo'] 
-                    ?? $rowMap['symbol'] 
-                    ?? '';
-
-                // Extract or map ticker
-                $ticker = $this->resolveTickerFromDegiro($rawTicker, $name);
-
-                $qtyStr = $rowMap['quant.']
-                    ?? $rowMap['quant']
-                    ?? $rowMap['quantidade'] 
-                    ?? $rowMap['quantity'] 
-                    ?? $rowMap['volume']
-                    ?? '0';
-                $rawQty = $this->normalizeAmount($qtyStr);
-                
-                $units = abs($rawQty);
-                $type = $rawQty < 0 ? 'sell' : 'buy';
-
-                // In DEGIRO 'Carteira', 'Valor em EUR' contains the total position converted to EUR
-                $totalEurStr = $rowMap['valor em eur'] ?? $rowMap['value in eur'] ?? '';
-                $totalEur = $this->normalizeAmount($totalEurStr);
-
-                if ($units > 0 && $totalEur > 0) {
-                    $price = round($totalEur / $units, 4);
-                } else {
-                    $priceStr = $rowMap['preco'] ?? $rowMap['price'] ?? '0';
+                    $qtyStr = $rowMap['volume'] ?? $rowMap['quantity'] ?? $rowMap['quantidade'] ?? $rowMap['lotes'] ?? $rowMap['lots'] ?? '0';
+                    $units = abs($this->normalizeAmount($qtyStr));
+                    
+                    $priceStr = $rowMap['open price'] 
+                        ?? $rowMap['preco de abertura'] 
+                        ?? $rowMap['preco de compra']
+                        ?? $rowMap['price'] 
+                        ?? $rowMap['preco'] 
+                        ?? $rowMap['cotacao'] 
+                        ?? '0';
                     $price = $this->normalizeAmount($priceStr);
+
+                    $feeCol = $rowMap['open commission'] ?? $rowMap['commission'] ?? $rowMap['comissao'] ?? $rowMap['taxa'] ?? $rowMap['taxas'] ?? '0';
+                    $fees = abs($this->normalizeAmount($feeCol));
+
+                    $notes = 'Importado de extrato XTB';
+
+                    if ($units <= 0 || $price <= 0) {
+                        continue;
+                    }
+
+                    $transactions[] = [
+                        'ticker' => $ticker,
+                        'name' => $name,
+                        'transacted_at' => $transactedAt,
+                        'type' => $type,
+                        'units' => $units,
+                        'price' => $price,
+                        'fees' => $fees,
+                        'notes' => $notes,
+                    ];
+
+                    continue;
+
+                } elseif ($detectedBroker === 'revolut') {
+                    // Revolut mapping
+                    $dateStr = $rowMap['completed date'] ?? $rowMap['started date'] ?? $rowMap['date'] ?? $rowMap['data'] ?? null;
+                    if (!$dateStr) continue;
+
+                    $transactedAt = $this->parseDate($dateStr);
+                    $name = $rowMap['product'] ?? $rowMap['produto'] ?? 'Revolut Flexible Account';
+                    $currency = $rowMap['currency'] ?? $rowMap['moeda'] ?? 'EUR';
+                    $ticker = 'REV_FLEX_' . strtoupper($currency);
+                    
+                    $amountStr = $rowMap['amount'] ?? $rowMap['valor'] ?? '0';
+                    $amount = $this->normalizeAmount($amountStr);
+                    
+                    $typeStr = strtoupper($rowMap['type'] ?? $rowMap['tipo'] ?? '');
+                    $desc = strtolower($rowMap['description'] ?? $rowMap['descricao'] ?? '');
+                    
+                    if (stripos($typeStr, 'INTEREST') !== false || stripos($desc, 'interest') !== false || stripos($desc, 'juros') !== false || stripos($typeStr, 'DIVIDEND') !== false) {
+                        $type = 'buy';
+                        $units = abs($amount);
+                        $price = 1.00;
+                        $notes = 'Juros capitalizados Revolut';
+                    } elseif ($amount > 0) {
+                        $type = 'buy';
+                        $units = $amount;
+                        $price = 1.00;
+                        $notes = 'Depósito / Compra Revolut';
+                    } else {
+                        $type = 'sell';
+                        $units = abs($amount);
+                        $price = 1.00;
+                        $notes = 'Levantamento / Venda Revolut';
+                    }
+                    
+                    $feeCol = $rowMap['fee'] ?? $rowMap['fees'] ?? $rowMap['taxa'] ?? '0';
+                    $fees = abs($this->normalizeAmount($feeCol));
+                    if (empty($notes)) {
+                        $notes = 'Importado de extrato Revolut';
+                    }
                 }
 
-                $feeCol = $rowMap['taxas de transacao e/ou custos de terceiros'] 
-                    ?? $rowMap['taxas de transação e/ou custos de terceiros'] 
-                    ?? $rowMap['transaction costs and/or third party costs'] 
-                    ?? $rowMap['comissao'] 
-                    ?? $rowMap['comissão'] 
-                    ?? $rowMap['taxa']
-                    ?? '0';
-                $fees = abs($this->normalizeAmount($feeCol));
-                
-                $desc = $rowMap['descricao'] ?? $rowMap['descrição'] ?? $rowMap['description'] ?? '';
-                if (stripos($desc, 'dividend') !== false || stripos($desc, 'dividendo') !== false) {
-                    $type = 'dividend';
+                if ($units <= 0 || $price <= 0) {
+                    continue;
                 }
 
-                $notes = $dateStr ? 'Importado de transações DEGIRO' : 'Importado de carteira DEGIRO';
-
-            } elseif ($detectedBroker === 'xtb') {
-                // XTB mapping (supports closed positions, open positions, cash operations)
-                $dateStr = $rowMap['open time'] 
-                    ?? $rowMap['time'] 
-                    ?? $rowMap['hora de abertura'] 
-                    ?? $rowMap['data de abertura'] 
-                    ?? $rowMap['tempo de abertura']
-                    ?? $rowMap['hora'] 
-                    ?? $rowMap['date'] 
-                    ?? $rowMap['data'] 
-                    ?? $rowMap['data/hora']
-                    ?? null;
-                if (!$dateStr) continue;
-
-                $transactedAt = $this->parseDate($dateStr);
-                $ticker = $rowMap['symbol'] 
-                    ?? $rowMap['simbolo'] 
-                    ?? $rowMap['instrument'] 
-                    ?? $rowMap['instrumento'] 
-                    ?? $rowMap['ativo'] 
-                    ?? $rowMap['ticker']
-                    ?? 'XTB_ASSET';
-                $name = $ticker;
-                
-                $typeStr = mb_strtolower($rowMap['type'] ?? $rowMap['tipo'] ?? $rowMap['operacao'] ?? $rowMap['sentido'] ?? 'buy');
-                if (str_contains($typeStr, 'buy') || str_contains($typeStr, 'compra')) {
-                    $type = 'buy';
-                } elseif (str_contains($typeStr, 'sell') || str_contains($typeStr, 'venda')) {
-                    $type = 'sell';
-                } else {
-                    continue; // Skip comments/other types
-                }
-
-                $qtyStr = $rowMap['volume'] ?? $rowMap['quantity'] ?? $rowMap['quantidade'] ?? $rowMap['lotes'] ?? $rowMap['lots'] ?? '0';
-                $units = abs($this->normalizeAmount($qtyStr));
-                
-                $priceStr = $rowMap['open price'] 
-                    ?? $rowMap['preco de abertura'] 
-                    ?? $rowMap['preco de compra']
-                    ?? $rowMap['price'] 
-                    ?? $rowMap['preco'] 
-                    ?? $rowMap['cotacao'] 
-                    ?? '0';
-                $price = $this->normalizeAmount($priceStr);
-
-                $feeCol = $rowMap['commission'] ?? $rowMap['comissao'] ?? $rowMap['taxa'] ?? $rowMap['taxas'] ?? '0';
-                $fees = abs($this->normalizeAmount($feeCol));
-
-                $notes = 'Importado de extrato XTB';
-            } elseif ($detectedBroker === 'revolut') {
-                // Revolut mapping
-                $dateStr = $rowMap['completed date'] ?? $rowMap['started date'] ?? $rowMap['date'] ?? $rowMap['data'] ?? null;
-                if (!$dateStr) continue;
-
-                $transactedAt = $this->parseDate($dateStr);
-                $name = $rowMap['product'] ?? $rowMap['produto'] ?? 'Revolut Flexible Account';
-                $currency = $rowMap['currency'] ?? $rowMap['moeda'] ?? 'EUR';
-                $ticker = 'REV_FLEX_' . strtoupper($currency);
-                
-                $amountStr = $rowMap['amount'] ?? $rowMap['valor'] ?? '0';
-                $amount = $this->normalizeAmount($amountStr);
-                
-                $typeStr = strtoupper($rowMap['type'] ?? $rowMap['tipo'] ?? '');
-                $desc = strtolower($rowMap['description'] ?? $rowMap['descricao'] ?? '');
-                
-                if (stripos($typeStr, 'INTEREST') !== false || stripos($desc, 'interest') !== false || stripos($desc, 'juros') !== false || stripos($typeStr, 'DIVIDEND') !== false) {
-                    $type = 'buy';
-                    $units = abs($amount);
-                    $price = 1.00;
-                    $notes = 'Juros capitalizados Revolut';
-                } elseif ($amount > 0) {
-                    $type = 'buy';
-                    $units = $amount;
-                    $price = 1.00;
-                    $notes = 'Depósito / Compra Revolut';
-                } else {
-                    $type = 'sell';
-                    $units = abs($amount);
-                    $price = 1.00;
-                    $notes = 'Levantamento / Venda Revolut';
-                }
-                
-                $feeCol = $rowMap['fee'] ?? $rowMap['fees'] ?? $rowMap['taxa'] ?? '0';
-                $fees = abs($this->normalizeAmount($feeCol));
-                if (empty($notes)) {
-                    $notes = 'Importado de extrato Revolut';
-                }
+                $transactions[] = [
+                    'ticker' => $ticker,
+                    'name' => $name,
+                    'transacted_at' => $transactedAt,
+                    'type' => $type,
+                    'units' => $units,
+                    'price' => $price,
+                    'fees' => $fees,
+                    'notes' => $notes,
+                ];
             }
-
-            if ($units <= 0 || $price <= 0) {
-                continue;
-            }
-
-            $transactions[] = [
-                'ticker' => $ticker,
-                'name' => $name,
-                'transacted_at' => $transactedAt,
-                'type' => $type,
-                'units' => $units,
-                'price' => $price,
-                'fees' => $fees,
-                'notes' => $notes,
-            ];
         }
 
         // Sort transactions chronologically (ascending) to guarantee average cost calculation correctness
         usort($transactions, function ($a, $b) {
             return $a['transacted_at']->timestamp <=> $b['transacted_at']->timestamp;
         });
+
+        $totalCount = 0;
+        $importedCount = 0;
+        $skippedCount = 0;
 
         DB::beginTransaction();
         try {
@@ -545,6 +647,14 @@ class InvestmentImportService
                         str_contains($nameUpper, 'UCITS') || 
                         str_contains($nameUpper, 'ISHARES') || 
                         str_contains($nameUpper, 'VANGUARD') ||
+                        str_contains($nameUpper, 'S&P 500') ||
+                        str_contains($nameUpper, 'MSCI') ||
+                        str_contains($nameUpper, 'INDEX') ||
+                        str_contains($nameUpper, 'ALL-WORLD') ||
+                        str_starts_with($tickerUpper, 'SXR8') ||
+                        str_starts_with($tickerUpper, 'VWCE') ||
+                        str_starts_with($tickerUpper, 'VWRL') ||
+                        str_starts_with($tickerUpper, 'IWDA') ||
                         str_starts_with($tickerUpper, 'IE') || 
                         str_starts_with($tickerUpper, 'LU')
                     ) {
@@ -638,9 +748,9 @@ class InvestmentImportService
     }
 
     /**
-     * Parse rows from an Excel (.xlsx) file using native ZipArchive and SimpleXML.
+     * Parse all worksheets from an Excel (.xlsx) file using native ZipArchive and SimpleXML.
      */
-    protected function parseXlsx(string $filePath): array
+    protected function parseXlsxSheets(string $filePath): array
     {
         $zip = new \ZipArchive();
         if ($zip->open($filePath) !== true) {
@@ -669,69 +779,117 @@ class InvestmentImportService
             }
         }
 
-        // 2. Locate worksheet XML
-        $sheetXmlContent = $zip->getFromName('xl/worksheets/sheet1.xml');
-        if ($sheetXmlContent === false) {
+        // 2. Discover sheets and their relationships
+        $sheetsInfo = [];
+        $wbXmlContent = $zip->getFromName('xl/workbook.xml');
+        $wbRelsContent = $zip->getFromName('xl/_rels/workbook.xml.rels');
+
+        $relMap = [];
+        if ($wbRelsContent !== false) {
+            $relsXml = simplexml_load_string($wbRelsContent);
+            if ($relsXml && isset($relsXml->Relationship)) {
+                foreach ($relsXml->Relationship as $rel) {
+                    $relMap[(string) $rel['Id']] = (string) $rel['Target'];
+                }
+            }
+        }
+
+        if ($wbXmlContent !== false) {
+            $wbXml = simplexml_load_string($wbXmlContent);
+            if ($wbXml && isset($wbXml->sheets->sheet)) {
+                foreach ($wbXml->sheets->sheet as $s) {
+                    $name = (string) $s['name'];
+                    $rId = (string) $s->attributes('http://schemas.openxmlformats.org/officeDocument/2006/relationships')['id'];
+                    $target = $relMap[$rId] ?? '';
+                    if ($target) {
+                        $cleanTarget = ltrim($target, '/');
+                        if (!str_starts_with($cleanTarget, 'xl/')) {
+                            $cleanTarget = 'xl/' . $cleanTarget;
+                        }
+                        $sheetsInfo[] = [
+                            'name' => $name,
+                            'file' => $cleanTarget,
+                        ];
+                    }
+                }
+            }
+        }
+
+        // Fallback if no sheets found in workbook.xml
+        if (empty($sheetsInfo)) {
             for ($i = 0; $i < $zip->numFiles; $i++) {
                 $entryName = $zip->getNameIndex($i);
                 if (preg_match('#^xl/worksheets/sheet\d+\.xml$#i', $entryName)) {
-                    $sheetXmlContent = $zip->getFromIndex($i);
-                    break;
+                    $sheetsInfo[] = [
+                        'name' => 'Sheet ' . ($i + 1),
+                        'file' => $entryName,
+                    ];
                 }
             }
         }
-        $zip->close();
 
-        if ($sheetXmlContent === false) {
-            throw new \Exception("Nenhuma folha de dados válida encontrada no ficheiro Excel.");
-        }
+        $allSheets = [];
 
-        $sheetXml = simplexml_load_string($sheetXmlContent);
-        if (!$sheetXml || !isset($sheetXml->sheetData->row)) {
-            return [];
-        }
+        foreach ($sheetsInfo as $sheetMeta) {
+            $xmlContent = $zip->getFromName($sheetMeta['file']);
+            if ($xmlContent === false) {
+                continue;
+            }
 
-        $rows = [];
-        foreach ($sheetXml->sheetData->row as $rowNode) {
-            $row = [];
-            $colIndex = 0;
+            $sheetXml = simplexml_load_string($xmlContent);
+            if (!$sheetXml || !isset($sheetXml->sheetData->row)) {
+                continue;
+            }
 
-            foreach ($rowNode->c as $cell) {
-                $ref = (string) $cell['r'];
-                if (preg_match('/^([A-Z]+)/', $ref, $m)) {
-                    $colLetters = $m[1];
-                    $targetCol = 0;
-                    for ($k = 0; $k < strlen($colLetters); $k++) {
-                        $targetCol = $targetCol * 26 + (ord($colLetters[$k]) - ord('A') + 1);
+            $rows = [];
+            foreach ($sheetXml->sheetData->row as $rowNode) {
+                $row = [];
+                $colIndex = 0;
+
+                foreach ($rowNode->c as $cell) {
+                    $ref = (string) $cell['r'];
+                    if (preg_match('/^([A-Z]+)/', $ref, $m)) {
+                        $colLetters = $m[1];
+                        $targetCol = 0;
+                        for ($k = 0; $k < strlen($colLetters); $k++) {
+                            $targetCol = $targetCol * 26 + (ord($colLetters[$k]) - ord('A') + 1);
+                        }
+                        $targetCol -= 1; // 0-indexed
+                    } else {
+                        $targetCol = $colIndex;
                     }
-                    $targetCol -= 1; // 0-indexed
-                } else {
-                    $targetCol = $colIndex;
-                }
 
-                while ($colIndex < $targetCol) {
-                    $row[] = '';
+                    while ($colIndex < $targetCol) {
+                        $row[] = '';
+                        $colIndex++;
+                    }
+
+                    $type = (string) ($cell['t'] ?? '');
+                    $val = isset($cell->v) ? (string) $cell->v : '';
+
+                    if ($type === 's') {
+                        $val = $sharedStrings[(int) $val] ?? '';
+                    } elseif ($type === 'inlineStr' && isset($cell->is->t)) {
+                        $val = (string) $cell->is->t;
+                    }
+
+                    $row[] = trim($val);
                     $colIndex++;
                 }
 
-                $type = (string) ($cell['t'] ?? '');
-                $val = isset($cell->v) ? (string) $cell->v : '';
-
-                if ($type === 's') {
-                    $val = $sharedStrings[(int) $val] ?? '';
-                } elseif ($type === 'inlineStr' && isset($cell->is->t)) {
-                    $val = (string) $cell->is->t;
+                if (!empty(array_filter($row, fn($c) => $c !== ''))) {
+                    $rows[] = $row;
                 }
-
-                $row[] = trim($val);
-                $colIndex++;
             }
 
-            if (!empty(array_filter($row, fn($c) => $c !== ''))) {
-                $rows[] = $row;
-            }
+            $allSheets[] = [
+                'name' => $sheetMeta['name'],
+                'rows' => $rows,
+            ];
         }
 
-        return $rows;
+        $zip->close();
+
+        return $allSheets;
     }
 }

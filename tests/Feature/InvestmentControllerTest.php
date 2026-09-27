@@ -233,5 +233,49 @@ class InvestmentControllerTest extends TestCase
         $cashInv = Investment::where('user_id', $user->id)->where('name', 'like', '%CASH%')->first();
         $this->assertNull($cashInv);
     }
+
+    public function test_import_xtb_open_positions_with_summary_and_utc_time_succeeds(): void
+    {
+        $user = User::factory()->create();
+
+        $csvContent = "Account number;50905087\n" .
+                      "Open Positions\n" .
+                      "Data as of report generated: 2026-09-27 14:40:16\n" .
+                      "Product;Metric;Amount;Currency\n" .
+                      "My Trades;Open position value;182,46;EUR\n" .
+                      "Note: Summary values and open positions are shown as of the report generation time\n" .
+                      "Product;Instrument/Position;Ticker;Category;Type;Volume;Value;Current price;Open price;Open time (UTC);Stop Loss;Take Profit;Net Profit %;Net Profit;Gross Profit;Margin;Open Commission\n" .
+                      "My Trades;Nvidia;NVDA.US;STOCK;;0,9283;182,46;;198,83;;;;;;;;0\n" .
+                      "My Trades;2499420893;NVDA.US;;BUY;0,3266;64,19;225,08;184,56;2026-04-08 13:30:04;;;;;;;0\n" .
+                      "My Trades;2133186890;NVDA.US;;BUY;0,2788;54,8;225,08;205,28;2025-10-30 13:30:03;;;;;;;0\n" .
+                      "Investment Plan;Core S&P 500;SXR8.DE;ETF;;2,3954;1755,26;;627,38;;;;;;;;0\n" .
+                      "Investment Plan;2732024744;SXR8.DE;;BUY;0,2814;206,2;732,76;703,84;2026-08-03 10:05:26;;;;;;;0\n";
+
+        $file = \Illuminate\Http\UploadedFile::fake()->createWithContent('xtb_open_positions.csv', $csvContent);
+
+        $response = $this->actingAs($user)->post(route('investments.import'), [
+            'broker' => 'xtb',
+            'csv_file' => $file,
+        ]);
+
+        $response->assertSessionHasNoErrors();
+        $response->assertRedirect();
+        $response->assertSessionHas('success');
+
+        // Check Nvidia: 2 tranches (0.3266 + 0.2788 = 0.6054)
+        $nvda = Investment::where('user_id', $user->id)->where('ticker', 'NVDA.US')->first();
+        $this->assertNotNull($nvda);
+        $this->assertEquals('Nvidia', $nvda->name);
+        $this->assertEquals(0.6054, (float) $nvda->units);
+        $this->assertEquals('stock', $nvda->type);
+
+        // Check SXR8.DE: 1 tranche (0.2814)
+        $sxr8 = Investment::where('user_id', $user->id)->where('ticker', 'SXR8.DE')->first();
+        $this->assertNotNull($sxr8);
+        $this->assertEquals('Core S&P 500', $sxr8->name);
+        $this->assertEquals(0.2814, (float) $sxr8->units);
+        $this->assertEquals(703.84, (float) $sxr8->avg_buy_price);
+        $this->assertEquals('etf', $sxr8->type);
+    }
 }
 
