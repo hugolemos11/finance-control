@@ -471,19 +471,16 @@
                             </div>
                             <div class="flex items-start gap-2">
                                 <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">2</span>
-                                <div>No menu lateral esquerdo, clique em <strong class="text-slate-100">"Atividade"</strong> e depois em <strong class="text-slate-100">"Transações"</strong>.</div>
+                                <div>Pode exportar de duas formas conforme preferir:
+                                    <ul class="list-disc list-inside mt-0.5 space-y-0.5 text-slate-400">
+                                        <li><strong class="text-teal-300">Carteira atual:</strong> Vá a <strong class="text-slate-200">"Carteira"</strong> e clique em <strong class="text-teal-300">"Exportar"</strong> no topo da tabela → escolha <strong class="text-teal-300">CSV</strong>.</li>
+                                        <li><strong class="text-teal-300">Histórico de ordens:</strong> Vá a <strong class="text-slate-200">"Atividade"</strong> → <strong class="text-slate-200">"Transações"</strong>, ajuste o período de datas e clique em <strong class="text-teal-300">"Exportar"</strong>.</li>
+                                    </ul>
+                                </div>
                             </div>
                             <div class="flex items-start gap-2">
                                 <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">3</span>
-                                <div>Defina o intervalo de datas que pretende importar no topo da tabela.</div>
-                            </div>
-                            <div class="flex items-start gap-2">
-                                <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">4</span>
-                                <div>No canto superior direito da tabela, clique no botão <strong class="text-teal-400">"Exportar"</strong> e escolha a opção <strong class="text-teal-400">CSV</strong>.</div>
-                            </div>
-                            <div class="flex items-start gap-2">
-                                <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">5</span>
-                                <div>Carregue o ficheiro <strong class="text-slate-100">.csv</strong> descarregado no campo abaixo.</div>
+                                <div>Carregue o ficheiro obtido (<strong class="text-slate-100">.csv</strong> ou <strong class="text-slate-100">.xlsx</strong>) no campo abaixo.</div>
                             </div>
                         </div>
 

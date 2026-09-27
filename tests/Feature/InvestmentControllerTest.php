@@ -200,5 +200,38 @@ class InvestmentControllerTest extends TestCase
         $response->assertSessionHas('warning');
         $response->assertRedirect();
     }
+
+    public function test_import_degiro_carteira_portfolio_succeeds(): void
+    {
+        $user = User::factory()->create();
+
+        $csvContent = "Produto,Ticker / ISIN,Quant.,Preço,Valor,,Valor em EUR\n" .
+                      "CASH & CASH FUND & FTX CASH (EUR),,,,EUR,\"0,18\",\"0,18\"\n" .
+                      "CASH & CASH FUND & FTX CASH (USD),,,,USD,\"-0,00\",\"-0,00\"\n" .
+                      "NVIDIA CORPORATION,US67066G1040,1,\"225,07\",USD,\"225,07\",\"197,59\"\n";
+
+        $file = \Illuminate\Http\UploadedFile::fake()->createWithContent('degiro_carteira.csv', $csvContent);
+
+        $response = $this->actingAs($user)->post(route('investments.import'), [
+            'broker' => 'degiro',
+            'csv_file' => $file,
+        ]);
+
+        $response->assertSessionHasNoErrors();
+        $response->assertRedirect();
+        $response->assertSessionHas('success');
+
+        // Verify NVIDIA was imported properly with mapped ticker NVDA and EUR cost
+        $inv = Investment::where('user_id', $user->id)->where('ticker', 'NVDA')->first();
+        $this->assertNotNull($inv);
+        $this->assertEquals('NVIDIA CORPORATION', $inv->name);
+        $this->assertEquals(1.0, (float) $inv->units);
+        $this->assertEquals(197.59, (float) $inv->avg_buy_price);
+        $this->assertEquals('stock', $inv->type);
+
+        // Verify cash funds were ignored
+        $cashInv = Investment::where('user_id', $user->id)->where('name', 'like', '%CASH%')->first();
+        $this->assertNull($cashInv);
+    }
 }
 

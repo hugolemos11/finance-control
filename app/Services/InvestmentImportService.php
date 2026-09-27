@@ -17,10 +17,13 @@ class InvestmentImportService
     {
         $headersStr = implode(' ', $headers);
 
-        // DEGIRO headers check (PT or EN)
+        // DEGIRO headers check (PT or EN - supports both 'Transações' trade history and 'Carteira' portfolio snapshot)
         if (
             (stripos($headersStr, 'ISIN') !== false && (stripos($headersStr, 'Produto') !== false || stripos($headersStr, 'Product') !== false)) ||
-            (stripos($headersStr, 'Preço') !== false && stripos($headersStr, 'Quantidade') !== false && stripos($headersStr, 'Total') !== false && stripos($headersStr, 'ISIN') !== false)
+            (stripos($headersStr, 'Preço') !== false && stripos($headersStr, 'Quantidade') !== false && stripos($headersStr, 'Total') !== false && stripos($headersStr, 'ISIN') !== false) ||
+            stripos($headersStr, 'Ticker / ISIN') !== false ||
+            stripos($headersStr, 'Ticker/ISIN') !== false ||
+            (stripos($headersStr, 'Valor em EUR') !== false && (stripos($headersStr, 'Produto') !== false || stripos($headersStr, 'Product') !== false))
         ) {
             return 'degiro';
         }
@@ -108,6 +111,86 @@ class InvestmentImportService
                 return Carbon::now();
             }
         }
+    }
+
+    /**
+     * Resolve ticker from DEGIRO ISIN or Ticker column.
+     */
+    protected function resolveTickerFromDegiro(string $rawTicker, string $name): string
+    {
+        $raw = trim($rawTicker);
+
+        // If format is like "NVDA / US67066G1040" or "NVDA | US67066G1040"
+        if (str_contains($raw, '/') || str_contains($raw, '|')) {
+            $parts = preg_split('[/|]', $raw);
+            foreach ($parts as $p) {
+                $p = trim($p);
+                // If it's a short ticker like AAPL, NVDA, SXR8.DE
+                if (strlen($p) >= 1 && strlen($p) <= 8 && !preg_match('/^[A-Z]{2}[A-Z0-9]{9}[0-9]$/i', $p)) {
+                    return strtoupper($p);
+                }
+            }
+        }
+
+        // ISIN to Ticker map for popular assets held by European retail investors
+        $isinMap = [
+            'US67066G1040' => 'NVDA',     // NVIDIA
+            'US0378331005' => 'AAPL',     // Apple
+            'US5949181045' => 'MSFT',     // Microsoft
+            'US0231351067' => 'AMZN',     // Amazon
+            'US02079K3059' => 'GOOGL',    // Alphabet A
+            'US02079K1079' => 'GOOG',     // Alphabet C
+            'US88160R1014' => 'TSLA',     // Tesla
+            'US30303M1027' => 'META',     // Meta
+            'US0079031078' => 'AMD',      // AMD
+            'US4581401001' => 'INTC',     // Intel
+            'US64110L1061' => 'NFLX',     // Netflix
+            'US2546871060' => 'DIS',      // Disney
+            'US87612E1064' => 'PLTR',     // Palantir
+            'US70450Y1038' => 'PYPL',     // PayPal
+            'US01609W1027' => 'BABA',     // Alibaba
+            'IE00B5BMR087' => 'SXR8.DE',  // iShares Core S&P 500
+            'IE00B4L5Y983' => 'IWDA.AS',  // iShares Core MSCI World
+            'IE00BK5BQT80' => 'VWCE.DE',  // Vanguard FTSE All-World Acc
+            'IE00B3RBWM25' => 'VWRL.AS',  // Vanguard FTSE All-World Dist
+            'LU1681043599' => 'CW8.PA',   // Amundi MSCI World
+            'IE00B0M62Q58' => 'IQQH.DE',  // iShares Global Clean Energy
+            'IE00BYX2JD69' => 'QDVE.DE',  // iShares S&P 500 Info Tech
+            'NL0010273215' => 'ASML.AS',  // ASML
+            'PTBCP0AM0015' => 'BCP.LS',   // BCP
+            'PTERP0AM0008' => 'EDPR.LS',  // EDP Renováveis
+            'PTEDP0AM0009' => 'EDP.LS',   // EDP
+            'PTGAL0AM0014' => 'GALP.LS',  // Galp
+            'PTJMT0AE0001' => 'JMT.LS',   // Jerónimo Martins
+            'PTNOS0AM0000' => 'NOS.LS',   // NOS
+            'PTRENAE00004' => 'RENE.LS',  // REN
+            'PTSEM0AM0004' => 'SEM.LS',   // Semapa
+            'PTNVG0AM0006' => 'NVG.LS',   // Navigator
+        ];
+
+        $upperRaw = strtoupper($raw);
+        if (isset($isinMap[$upperRaw])) {
+            return $isinMap[$upperRaw];
+        }
+
+        // If raw is already a normal ticker (1-8 chars, not standard 12-char ISIN)
+        if (!empty($upperRaw) && strlen($upperRaw) <= 8 && !preg_match('/^[A-Z]{2}[A-Z0-9]{9}[0-9]$/i', $upperRaw)) {
+            return $upperRaw;
+        }
+
+        // Fallback by product name if known
+        $nameUpper = strtoupper($name);
+        if (str_contains($nameUpper, 'NVIDIA')) return 'NVDA';
+        if (str_contains($nameUpper, 'APPLE')) return 'AAPL';
+        if (str_contains($nameUpper, 'MICROSOFT')) return 'MSFT';
+        if (str_contains($nameUpper, 'AMAZON')) return 'AMZN';
+        if (str_contains($nameUpper, 'TESLA')) return 'TSLA';
+        if (str_contains($nameUpper, 'ALPHABET') || str_contains($nameUpper, 'GOOGLE')) return 'GOOGL';
+        if (str_contains($nameUpper, 'VANGUARD FTSE ALL-WORLD') || str_contains($nameUpper, 'VWCE')) return 'VWCE.DE';
+        if (str_contains($nameUpper, 'CORE S&P 500') || str_contains($nameUpper, 'SXR8')) return 'SXR8.DE';
+        if (str_contains($nameUpper, 'CORE MSCI WORLD') || str_contains($nameUpper, 'IWDA')) return 'IWDA.AS';
+
+        return !empty($upperRaw) ? $upperRaw : 'DEGIRO_ASSET';
     }
 
     /**
@@ -242,9 +325,13 @@ class InvestmentImportService
                     ['a', 'a', 'a', 'a', 'e', 'e', 'i', 'o', 'o', 'o', 'u', 'c'],
                     $rawKey
                 );
+                $cleanKey = trim($asciiKey, " \t\n\r\0\x0B.:;");
+                $noSpaces = str_replace(' ', '', $asciiKey);
                 $val = trim((string) $v);
                 $rowMap[$rawKey] = $val;
                 $rowMap[$asciiKey] = $val;
+                $rowMap[$cleanKey] = $val;
+                $rowMap[$noSpaces] = $val;
             }
 
             $ticker = '';
@@ -257,28 +344,61 @@ class InvestmentImportService
             $notes = '';
 
             if ($detectedBroker === 'degiro') {
-                // Degiro mapping
-                $dateStr = $rowMap['data'] ?? $rowMap['date'] ?? null;
-                if (!$dateStr) continue;
-
-                $transactedAt = $this->parseDate($dateStr);
+                // Degiro mapping (supports both 'Transações' trade history and 'Carteira' portfolio snapshot)
                 $name = $rowMap['produto'] ?? $rowMap['product'] ?? 'DEGIRO Asset';
-                $ticker = $rowMap['isin'] ?? 'DEGIRO_ISIN';
-                
-                $qtyStr = $rowMap['quantidade'] ?? $rowMap['quantity'] ?? '0';
+
+                // Skip DEGIRO Cash Fund lines (e.g. CASH & CASH FUND & FTX CASH, FLATEX Cash Account)
+                if (stripos($name, 'CASH & CASH FUND') !== false || stripos($name, 'FLATEX') !== false || stripos($name, 'FTX CASH') !== false) {
+                    continue;
+                }
+
+                $dateStr = $rowMap['data'] ?? $rowMap['date'] ?? null;
+                if ($dateStr) {
+                    $transactedAt = $this->parseDate($dateStr);
+                } else {
+                    // Carteira / Portfolio snapshot has no date column, use today
+                    $transactedAt = Carbon::now();
+                }
+
+                $rawTicker = $rowMap['ticker / isin'] 
+                    ?? $rowMap['ticker/isin']
+                    ?? $rowMap['isin'] 
+                    ?? $rowMap['ticker'] 
+                    ?? $rowMap['simbolo'] 
+                    ?? $rowMap['symbol'] 
+                    ?? '';
+
+                // Extract or map ticker
+                $ticker = $this->resolveTickerFromDegiro($rawTicker, $name);
+
+                $qtyStr = $rowMap['quant.']
+                    ?? $rowMap['quant']
+                    ?? $rowMap['quantidade'] 
+                    ?? $rowMap['quantity'] 
+                    ?? $rowMap['volume']
+                    ?? '0';
                 $rawQty = $this->normalizeAmount($qtyStr);
                 
                 $units = abs($rawQty);
                 $type = $rawQty < 0 ? 'sell' : 'buy';
-                
-                $priceStr = $rowMap['preco'] ?? $rowMap['price'] ?? '0';
-                $price = $this->normalizeAmount($priceStr);
+
+                // In DEGIRO 'Carteira', 'Valor em EUR' contains the total position converted to EUR
+                $totalEurStr = $rowMap['valor em eur'] ?? $rowMap['value in eur'] ?? '';
+                $totalEur = $this->normalizeAmount($totalEurStr);
+
+                if ($units > 0 && $totalEur > 0) {
+                    $price = round($totalEur / $units, 4);
+                } else {
+                    $priceStr = $rowMap['preco'] ?? $rowMap['price'] ?? '0';
+                    $price = $this->normalizeAmount($priceStr);
+                }
 
                 $feeCol = $rowMap['taxas de transacao e/ou custos de terceiros'] 
                     ?? $rowMap['taxas de transação e/ou custos de terceiros'] 
                     ?? $rowMap['transaction costs and/or third party costs'] 
                     ?? $rowMap['comissao'] 
                     ?? $rowMap['comissão'] 
+                    ?? $rowMap['taxa']
                     ?? '0';
                 $fees = abs($this->normalizeAmount($feeCol));
                 
@@ -287,7 +407,7 @@ class InvestmentImportService
                     $type = 'dividend';
                 }
 
-                $notes = 'Importado de extrato DEGIRO';
+                $notes = $dateStr ? 'Importado de transações DEGIRO' : 'Importado de carteira DEGIRO';
 
             } elseif ($detectedBroker === 'xtb') {
                 // XTB mapping (supports closed positions, open positions, cash operations)
@@ -415,10 +535,22 @@ class InvestmentImportService
                 if (!$investment) {
                     // Smart type deduction
                     $assetType = 'stock';
-                    if (str_starts_with($tx['ticker'], 'REV_FLEX_')) {
+                    $tickerUpper = strtoupper($tx['ticker']);
+                    $nameUpper = strtoupper($tx['name']);
+
+                    if (str_starts_with($tickerUpper, 'REV_FLEX_')) {
                         $assetType = 'other'; // Revolut Flexible Account/Savings MMF
-                    } elseif (strlen($tx['ticker']) == 12 || str_starts_with($tx['ticker'], 'US') || str_starts_with($tx['ticker'], 'IE') || str_starts_with($tx['ticker'], 'LU')) {
-                        $assetType = 'etf'; // ISIN format
+                    } elseif (
+                        str_contains($nameUpper, 'ETF') || 
+                        str_contains($nameUpper, 'UCITS') || 
+                        str_contains($nameUpper, 'ISHARES') || 
+                        str_contains($nameUpper, 'VANGUARD') ||
+                        str_starts_with($tickerUpper, 'IE') || 
+                        str_starts_with($tickerUpper, 'LU')
+                    ) {
+                        $assetType = 'etf';
+                    } elseif (str_contains($nameUpper, 'BOND') || str_contains($nameUpper, 'OBRIGA')) {
+                        $assetType = 'bond';
                     }
 
                     $investment = Investment::create([
