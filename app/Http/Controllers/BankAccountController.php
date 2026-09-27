@@ -114,7 +114,10 @@ class BankAccountController extends Controller
     public function importCsv(Request $request, int $id, CsvImportService $importer): RedirectResponse
     {
         $request->validate([
-            'file' => 'required|file|mimes:csv,txt',
+            'file' => 'required|file|max:10240|extensions:csv,txt',
+        ], [
+            'file.required' => 'Por favor selecione o ficheiro de extrato.',
+            'file.extensions' => 'O ficheiro deve ser do tipo .csv ou .txt.',
         ]);
 
         $file = $request->file('file');

@@ -25,11 +25,17 @@ class InvestmentImportService
             return 'degiro';
         }
 
-        // XTB headers check
+        // XTB headers check (PT or EN)
         if (
             stripos($headersStr, 'Instrument') !== false ||
+            stripos($headersStr, 'Instrumento') !== false ||
             stripos($headersStr, 'Open Price') !== false ||
-            (stripos($headersStr, 'Symbol') !== false && stripos($headersStr, 'Volume') !== false)
+            stripos($headersStr, 'Preço de abertura') !== false ||
+            stripos($headersStr, 'Preço de Abertura') !== false ||
+            (stripos($headersStr, 'Symbol') !== false && stripos($headersStr, 'Volume') !== false) ||
+            (stripos($headersStr, 'Símbolo') !== false && stripos($headersStr, 'Volume') !== false) ||
+            (stripos($headersStr, 'Posição') !== false && (stripos($headersStr, 'Tipo') !== false || stripos($headersStr, 'Volume') !== false)) ||
+            (stripos($headersStr, 'Position') !== false && (stripos($headersStr, 'Type') !== false || stripos($headersStr, 'Volume') !== false))
         ) {
             return 'xtb';
         }
@@ -84,7 +90,13 @@ class InvestmentImportService
     protected function parseDate(string $dateStr): Carbon
     {
         $cleaned = trim($dateStr);
-        $cleaned = str_replace('/', '-', $cleaned);
+
+        // Handle Excel numeric serial dates (days since 1899-12-30)
+        if (is_numeric($cleaned) && (float) $cleaned > 25000 && (float) $cleaned < 70000) {
+            return Carbon::create(1899, 12, 30)->addSeconds((int) round((float) $cleaned * 86400));
+        }
+
+        $cleaned = str_replace(['/', '.'], '-', $cleaned);
 
         try {
             return Carbon::parse($cleaned);
@@ -104,37 +116,62 @@ class InvestmentImportService
     public function import(string $filePath, int $userId, string $broker): array
     {
         if (!file_exists($filePath)) {
-            throw new \Exception("CSV file does not exist: {$filePath}");
+            throw new \Exception("O ficheiro de extrato não existe: {$filePath}");
         }
 
-        // Detect separator
-        $file = fopen($filePath, 'r');
-        $sample = '';
-        for ($i = 0; $i < 15 && !feof($file); $i++) {
-            $sample .= fgets($file);
-        }
-        fclose($file);
-
-        $semicolons = substr_count($sample, ';');
-        $commas = substr_count($sample, ',');
-        $tabs = substr_count($sample, "\t");
-        
-        $separator = ',';
-        if ($semicolons >= $commas && $semicolons >= $tabs) {
-            $separator = ';';
-        } elseif ($tabs >= $commas && $tabs >= $semicolons) {
-            $separator = "\t";
-        }
-
-        $file = fopen($filePath, 'r');
         $lines = [];
-        while (($row = fgetcsv($file, 4096, $separator)) !== false) {
-            $lines[] = $row;
+
+        // Check if file is Excel (.xlsx / .xls or ZIP PK magic bytes)
+        $isXlsx = false;
+        $extension = strtolower(pathinfo($filePath, PATHINFO_EXTENSION));
+        if ($extension === 'xlsx' || $extension === 'xls') {
+            $isXlsx = true;
+        } else {
+            $handle = @fopen($filePath, 'r');
+            if ($handle) {
+                $magic = fread($handle, 4);
+                fclose($handle);
+                if ($magic === "PK\x03\x04") {
+                    $isXlsx = true;
+                }
+            }
         }
-        fclose($file);
+
+        if ($isXlsx) {
+            $lines = $this->parseXlsx($filePath);
+        } else {
+            // Read CSV/TXT
+            $file = fopen($filePath, 'r');
+            $sample = '';
+            for ($i = 0; $i < 15 && !feof($file); $i++) {
+                $sample .= fgets($file);
+            }
+            fclose($file);
+
+            $semicolons = substr_count($sample, ';');
+            $commas = substr_count($sample, ',');
+            $tabs = substr_count($sample, "\t");
+            
+            $separator = ',';
+            if ($semicolons >= $commas && $semicolons >= $tabs) {
+                $separator = ';';
+            } elseif ($tabs >= $commas && $tabs >= $semicolons) {
+                $separator = "\t";
+            }
+
+            $file = fopen($filePath, 'r');
+            while (($row = fgetcsv($file, 0, $separator)) !== false) {
+                if (empty($lines) && isset($row[0])) {
+                    // Strip UTF-8 BOM if present on the very first header
+                    $row[0] = preg_replace('/^\xEF\xBB\xBF/', '', $row[0]);
+                }
+                $lines[] = $row;
+            }
+            fclose($file);
+        }
 
         if (empty($lines)) {
-            throw new \Exception("CSV file is empty.");
+            throw new \Exception("O ficheiro está vazio ou não contém dados legíveis.");
         }
 
         // Find header row
@@ -223,15 +260,29 @@ class InvestmentImportService
                 $notes = 'Importado de extrato DEGIRO';
 
             } elseif ($detectedBroker === 'xtb') {
-                // XTB mapping
-                $dateStr = $mappedRow['Open Time'] ?? $mappedRow['Open time'] ?? $mappedRow['Time'] ?? $mappedRow['Date'] ?? null;
+                // XTB mapping (supports both English and Portuguese exports)
+                $dateStr = $mappedRow['Open Time'] 
+                    ?? $mappedRow['Open time'] 
+                    ?? $mappedRow['Hora de abertura'] 
+                    ?? $mappedRow['Hora de Abertura'] 
+                    ?? $mappedRow['Tempo de abertura']
+                    ?? $mappedRow['Data de abertura']
+                    ?? $mappedRow['Time'] 
+                    ?? $mappedRow['Hora']
+                    ?? $mappedRow['Date'] 
+                    ?? $mappedRow['Data']
+                    ?? null;
                 if (!$dateStr) continue;
 
                 $transactedAt = $this->parseDate($dateStr);
-                $ticker = $mappedRow['Instrument'] ?? $mappedRow['Symbol'] ?? 'XTB_ASSET';
+                $ticker = $mappedRow['Instrument'] 
+                    ?? $mappedRow['Instrumento'] 
+                    ?? $mappedRow['Symbol'] 
+                    ?? $mappedRow['Símbolo'] 
+                    ?? 'XTB_ASSET';
                 $name = $ticker; // XTB uses symbols directly
                 
-                $typeStr = strtolower($mappedRow['Type'] ?? $mappedRow['type'] ?? 'buy');
+                $typeStr = strtolower($mappedRow['Type'] ?? $mappedRow['type'] ?? $mappedRow['Tipo'] ?? $mappedRow['tipo'] ?? 'buy');
                 if (strpos($typeStr, 'buy') !== false || strpos($typeStr, 'compra') !== false) {
                     $type = 'buy';
                 } elseif (strpos($typeStr, 'sell') !== false || strpos($typeStr, 'venda') !== false) {
@@ -240,13 +291,19 @@ class InvestmentImportService
                     continue; // Skip comments/other types
                 }
 
-                $qtyStr = $mappedRow['Volume'] ?? $mappedRow['Quantity'] ?? '0';
+                $qtyStr = $mappedRow['Volume'] ?? $mappedRow['Quantity'] ?? $mappedRow['Quantidade'] ?? '0';
                 $units = abs($this->normalizeAmount($qtyStr));
                 
-                $priceStr = $mappedRow['Open Price'] ?? $mappedRow['Open price'] ?? $mappedRow['Price'] ?? '0';
+                $priceStr = $mappedRow['Open Price'] 
+                    ?? $mappedRow['Open price'] 
+                    ?? $mappedRow['Preço de abertura'] 
+                    ?? $mappedRow['Preço de Abertura']
+                    ?? $mappedRow['Price'] 
+                    ?? $mappedRow['Preço'] 
+                    ?? '0';
                 $price = $this->normalizeAmount($priceStr);
 
-                $feeCol = $mappedRow['Commission'] ?? $mappedRow['Comissão'] ?? '0';
+                $feeCol = $mappedRow['Commission'] ?? $mappedRow['Comissão'] ?? $mappedRow['Taxa'] ?? '0';
                 $fees = abs($this->normalizeAmount($feeCol));
 
                 $notes = 'Importado de extrato XTB';
@@ -415,5 +472,103 @@ class InvestmentImportService
             Log::error("Investment CSV import failed: " . $e->getMessage());
             throw $e;
         }
+    }
+
+    /**
+     * Parse rows from an Excel (.xlsx) file using native ZipArchive and SimpleXML.
+     */
+    protected function parseXlsx(string $filePath): array
+    {
+        $zip = new \ZipArchive();
+        if ($zip->open($filePath) !== true) {
+            throw new \Exception("Não foi possível abrir o ficheiro Excel.");
+        }
+
+        // 1. Shared Strings table
+        $sharedStrings = [];
+        $sharedXmlContent = $zip->getFromName('xl/sharedStrings.xml');
+        if ($sharedXmlContent !== false) {
+            $sXml = simplexml_load_string($sharedXmlContent);
+            if ($sXml && isset($sXml->si)) {
+                foreach ($sXml->si as $si) {
+                    if (isset($si->t)) {
+                        $sharedStrings[] = (string) $si->t;
+                    } elseif (isset($si->r)) {
+                        $str = '';
+                        foreach ($si->r as $r) {
+                            $str .= (string) $r->t;
+                        }
+                        $sharedStrings[] = $str;
+                    } else {
+                        $sharedStrings[] = '';
+                    }
+                }
+            }
+        }
+
+        // 2. Locate worksheet XML
+        $sheetXmlContent = $zip->getFromName('xl/worksheets/sheet1.xml');
+        if ($sheetXmlContent === false) {
+            for ($i = 0; $i < $zip->numFiles; $i++) {
+                $entryName = $zip->getNameIndex($i);
+                if (preg_match('#^xl/worksheets/sheet\d+\.xml$#i', $entryName)) {
+                    $sheetXmlContent = $zip->getFromIndex($i);
+                    break;
+                }
+            }
+        }
+        $zip->close();
+
+        if ($sheetXmlContent === false) {
+            throw new \Exception("Nenhuma folha de dados válida encontrada no ficheiro Excel.");
+        }
+
+        $sheetXml = simplexml_load_string($sheetXmlContent);
+        if (!$sheetXml || !isset($sheetXml->sheetData->row)) {
+            return [];
+        }
+
+        $rows = [];
+        foreach ($sheetXml->sheetData->row as $rowNode) {
+            $row = [];
+            $colIndex = 0;
+
+            foreach ($rowNode->c as $cell) {
+                $ref = (string) $cell['r'];
+                if (preg_match('/^([A-Z]+)/', $ref, $m)) {
+                    $colLetters = $m[1];
+                    $targetCol = 0;
+                    for ($k = 0; $k < strlen($colLetters); $k++) {
+                        $targetCol = $targetCol * 26 + (ord($colLetters[$k]) - ord('A') + 1);
+                    }
+                    $targetCol -= 1; // 0-indexed
+                } else {
+                    $targetCol = $colIndex;
+                }
+
+                while ($colIndex < $targetCol) {
+                    $row[] = '';
+                    $colIndex++;
+                }
+
+                $type = (string) ($cell['t'] ?? '');
+                $val = isset($cell->v) ? (string) $cell->v : '';
+
+                if ($type === 's') {
+                    $val = $sharedStrings[(int) $val] ?? '';
+                } elseif ($type === 'inlineStr' && isset($cell->is->t)) {
+                    $val = (string) $cell->is->t;
+                }
+
+                $row[] = trim($val);
+                $colIndex++;
+            }
+
+            if (!empty(array_filter($row, fn($c) => $c !== ''))) {
+                $rows[] = $row;
+            }
+        }
+
+        return $rows;
     }
 }

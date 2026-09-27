@@ -515,8 +515,8 @@
 
                 {{-- File Input --}}
                 <div>
-                    <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Ficheiro CSV *</label>
-                    <input type="file" name="csv_file" required accept=".csv,.txt"
+                    <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Ficheiro de Extrato (CSV ou Excel) *</label>
+                    <input type="file" name="csv_file" required accept=".csv,.txt,.xlsx,.xls"
                            @change="fileName = $event.target.files[0] ? $event.target.files[0].name : ''"
                            class="w-full px-3 py-2 rounded-xl bg-slate-950/60 border border-[var(--border-glass)] text-slate-100 text-xs focus:outline-none focus:border-[var(--color-primary)] transition-colors file:mr-3 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-teal-500/20 file:text-teal-300 hover:file:bg-teal-500/30 file:cursor-pointer">
                     <p x-show="fileName" class="text-[10px] text-teal-400 mt-1 flex items-center gap-1">

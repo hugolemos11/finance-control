@@ -138,4 +138,51 @@ class InvestmentControllerTest extends TestCase
         // Manual asset without live price -> needs_update must be true
         $this->assertTrue($manual['needs_update']);
     }
+
+    public function test_import_xtb_csv_succeeds_with_english_headers(): void
+    {
+        $user = User::factory()->create();
+
+        $csvContent = "Position;Symbol;Type;Volume;Open Time;Open Price;Close Time;Close Price;Commission\n" .
+                      "12345;NVDA.US;Buy;10;2026-05-10 14:30:00;120.50;2026-05-15 16:00:00;130.00;0.00\n";
+
+        $file = \Illuminate\Http\UploadedFile::fake()->createWithContent('xtb_history.csv', $csvContent);
+
+        $response = $this->actingAs($user)->post(route('investments.import'), [
+            'broker' => 'xtb',
+            'csv_file' => $file,
+        ]);
+
+        $response->assertSessionHasNoErrors();
+        $response->assertRedirect();
+
+        $inv = Investment::where('user_id', $user->id)->where('ticker', 'NVDA.US')->first();
+        $this->assertNotNull($inv);
+        $this->assertEquals(10, (float) $inv->units);
+        $this->assertEquals(120.50, (float) $inv->avg_buy_price);
+    }
+
+    public function test_import_xtb_csv_succeeds_with_portuguese_headers(): void
+    {
+        $user = User::factory()->create();
+
+        $csvContent = "Posição;Símbolo;Tipo;Volume;Hora de abertura;Preço de abertura;Comissão\n" .
+                      "67890;VWCE.DE;Compra;5;2026-06-01 10:15:00;115.20;0.00\n";
+
+        $file = \Illuminate\Http\UploadedFile::fake()->createWithContent('xtb_extrato.csv', $csvContent);
+
+        $response = $this->actingAs($user)->post(route('investments.import'), [
+            'broker' => 'xtb',
+            'csv_file' => $file,
+        ]);
+
+        $response->assertSessionHasNoErrors();
+        $response->assertRedirect();
+
+        $inv = Investment::where('user_id', $user->id)->where('ticker', 'VWCE.DE')->first();
+        $this->assertNotNull($inv);
+        $this->assertEquals(5, (float) $inv->units);
+        $this->assertEquals(115.20, (float) $inv->avg_buy_price);
+    }
 }
+

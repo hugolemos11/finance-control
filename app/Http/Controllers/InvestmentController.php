@@ -307,7 +307,11 @@ class InvestmentController extends Controller
     {
         $request->validate([
             'broker' => 'required|in:degiro,xtb,revolut',
-            'csv_file' => 'required|file|mimes:csv,txt',
+            'csv_file' => 'required|file|max:10240|extensions:csv,txt,xlsx,xls',
+        ], [
+            'csv_file.required' => 'Por favor selecione o ficheiro de extrato a importar.',
+            'csv_file.extensions' => 'O ficheiro deve ser do tipo .csv, .xlsx, .xls ou .txt.',
+            'csv_file.max' => 'O ficheiro não pode ter mais de 10 MB.',
         ]);
 
         $file = $request->file('csv_file');
@@ -317,7 +321,7 @@ class InvestmentController extends Controller
             $summary = $importer->import($filePath, $request->user()->id, $request->broker);
             return redirect()->back()->with('success', "Importação concluída! Total: {$summary['total']}, Importadas: {$summary['imported']}, Ignoradas (Duplicadas): {$summary['skipped']}.");
         } catch (\Exception $e) {
-            return redirect()->back()->withErrors(['csv_file' => 'Erro ao importar ficheiro CSV: ' . $e->getMessage()]);
+            return redirect()->back()->withErrors(['csv_file' => 'Erro ao importar ficheiro: ' . $e->getMessage()]);
         }
     }
 
