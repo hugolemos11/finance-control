@@ -395,7 +395,7 @@
                 {{-- Plataforma / Corretora Selector --}}
                 <div>
                     <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">Corretora / Plataforma *</label>
-                    <div class="grid grid-cols-3 gap-2">
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
                         <button type="button" 
                                 @click="broker = 'xtb'" 
                                 :class="broker === 'xtb' ? 'bg-teal-500/20 border-teal-500 text-teal-300 font-semibold shadow-sm shadow-teal-500/10' : 'bg-slate-950/60 border-[var(--border-glass)] text-slate-400 hover:text-slate-200'"
@@ -409,6 +409,13 @@
                                 class="px-3 py-2 rounded-xl border text-xs text-center transition-all flex flex-col items-center gap-1">
                             <span class="text-sm">🏛️</span>
                             <span>DEGIRO</span>
+                        </button>
+                        <button type="button" 
+                                @click="broker = 'coinbase'" 
+                                :class="broker === 'coinbase' ? 'bg-teal-500/20 border-teal-500 text-teal-300 font-semibold shadow-sm shadow-teal-500/10' : 'bg-slate-950/60 border-[var(--border-glass)] text-slate-400 hover:text-slate-200'"
+                                class="px-3 py-2 rounded-xl border text-xs text-center transition-all flex flex-col items-center gap-1">
+                            <span class="text-sm">🪙</span>
+                            <span>Coinbase</span>
                         </button>
                         <button type="button" 
                                 @click="broker = 'revolut'" 
@@ -426,7 +433,7 @@
                     <div class="flex items-center justify-between">
                         <div class="flex items-center gap-2 text-xs font-bold text-teal-400">
                             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                            <span x-text="broker === 'xtb' ? 'Como exportar o extrato da XTB (xStation 5):' : (broker === 'degiro' ? 'Como exportar o extrato da DEGIRO:' : 'Como exportar o extrato da Revolut:')"></span>
+                            <span x-text="broker === 'xtb' ? 'Como exportar o extrato da XTB (xStation 5):' : (broker === 'degiro' ? 'Como exportar o extrato da DEGIRO:' : (broker === 'coinbase' ? 'Como exportar o extrato da Coinbase:' : 'Como exportar o extrato da Revolut:'))"></span>
                         </div>
                         <button type="button" @click="showGuide = !showGuide" class="text-[10px] text-slate-400 hover:text-slate-200 underline">
                             <span x-text="showGuide ? 'Ocultar' : 'Ver passos'"></span>
@@ -481,6 +488,30 @@
                             <div class="flex items-start gap-2">
                                 <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">3</span>
                                 <div>Carregue o ficheiro obtido (<strong class="text-slate-100">.csv</strong> ou <strong class="text-slate-100">.xlsx</strong>) no campo abaixo.</div>
+                            </div>
+                        </div>
+
+                        {{-- Coinbase Tutorial --}}
+                        <div x-show="broker === 'coinbase'" class="space-y-1.5">
+                            <div class="flex items-start gap-2">
+                                <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">1</span>
+                                <div>Aceda à sua conta na <strong class="text-slate-100">Coinbase</strong> no navegador (<span class="font-mono text-[10px] text-teal-300">coinbase.com</span>).</div>
+                            </div>
+                            <div class="flex items-start gap-2">
+                                <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">2</span>
+                                <div>Clique no seu perfil (canto superior direito) e aceda a <strong class="text-teal-300">"Extratos e Impostos"</strong> (ou vá diretamente a <span class="font-mono text-[10px] text-teal-300">coinbase.com/reports</span>).</div>
+                            </div>
+                            <div class="flex items-start gap-2">
+                                <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">3</span>
+                                <div>Na secção <strong class="text-slate-200">"Relatório de transações"</strong> (Transaction History), clique em <strong class="text-teal-300">"Gerar relatório"</strong>.</div>
+                            </div>
+                            <div class="flex items-start gap-2">
+                                <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">4</span>
+                                <div>Selecione o formato <strong class="text-teal-400">CSV</strong>, escolha o período (ex: <strong class="text-slate-200">"Desde o início"</strong> ou o ano pretendido) e descarregue o ficheiro.</div>
+                            </div>
+                            <div class="flex items-start gap-2">
+                                <span class="w-4 h-4 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">5</span>
+                                <div>Carregue o ficheiro <strong class="text-slate-100">.csv</strong> abaixo. As compras, vendas e recompensas (staking/earn) de criptoativos serão importadas automaticamente!</div>
                             </div>
                         </div>
 

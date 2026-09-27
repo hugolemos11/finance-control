@@ -52,6 +52,19 @@ class InvestmentImportService
             return 'revolut';
         }
 
+        // Coinbase headers check (PT or EN, standard reports or advanced trade)
+        if (
+            stripos($headersStr, 'Quantity Transacted') !== false ||
+            stripos($headersStr, 'Quantidade transacionada') !== false ||
+            stripos($headersStr, 'Spot Price at Transaction') !== false ||
+            stripos($headersStr, 'Preço de mercado na transação') !== false ||
+            (stripos($headersStr, 'Transaction Type') !== false && (stripos($headersStr, 'Asset') !== false || stripos($headersStr, 'Spot Price') !== false)) ||
+            (stripos($headersStr, 'Tipo de transação') !== false && (stripos($headersStr, 'Ativo') !== false || stripos($headersStr, 'Preço') !== false)) ||
+            (stripos($headersStr, 'trade id') !== false && stripos($headersStr, 'size') !== false && (stripos($headersStr, 'side') !== false || stripos($headersStr, 'product') !== false))
+        ) {
+            return 'coinbase';
+        }
+
         return null;
     }
 
@@ -217,6 +230,56 @@ class InvestmentImportService
         }
 
         return $t;
+    }
+
+    /**
+     * Resolve readable crypto name from ticker.
+     */
+    protected function resolveCryptoName(string $ticker): string
+    {
+        $names = [
+            'BTC' => 'Bitcoin',
+            'ETH' => 'Ethereum',
+            'SOL' => 'Solana',
+            'ADA' => 'Cardano',
+            'XRP' => 'XRP',
+            'DOGE' => 'Dogecoin',
+            'DOT' => 'Polkadot',
+            'AVAX' => 'Avalanche',
+            'LINK' => 'Chainlink',
+            'MATIC' => 'Polygon',
+            'POL' => 'Polygon',
+            'SHIB' => 'Shiba Inu',
+            'LTC' => 'Litecoin',
+            'UNI' => 'Uniswap',
+            'ATOM' => 'Cosmos',
+            'NEAR' => 'NEAR Protocol',
+            'ICP' => 'Internet Computer',
+            'XLM' => 'Stellar',
+            'ALGO' => 'Algorand',
+            'BCH' => 'Bitcoin Cash',
+            'FIL' => 'Filecoin',
+            'HBAR' => 'Hedera',
+            'VET' => 'VeChain',
+            'SAND' => 'The Sandbox',
+            'MANA' => 'Decentraland',
+            'AAVE' => 'Aave',
+            'MKR' => 'Maker',
+            'GRT' => 'The Graph',
+            'SNX' => 'Synthetix',
+            'RENDER' => 'Render',
+            'FET' => 'Fetch.ai',
+            'INJ' => 'Injective',
+            'SUI' => 'Sui',
+            'APT' => 'Aptos',
+            'TIA' => 'Celestia',
+            'SEI' => 'Sei',
+            'PEPE' => 'Pepe',
+            'USDC' => 'USD Coin',
+            'USDT' => 'Tether USD',
+        ];
+
+        return $names[$ticker] ?? $ticker;
     }
 
     /**
@@ -593,6 +656,138 @@ class InvestmentImportService
                     if (empty($notes)) {
                         $notes = 'Importado de extrato Revolut';
                     }
+                } elseif ($detectedBroker === 'coinbase') {
+                    // Coinbase mapping (supports standard transaction reports and Advanced Trade)
+                    $rawTicker = $rowMap['asset'] 
+                        ?? $rowMap['ativo'] 
+                        ?? $rowMap['unit'] 
+                        ?? $rowMap['size unit'] 
+                        ?? $rowMap['currency'] 
+                        ?? '';
+
+                    // If product format like BTC-EUR or BTC-USD
+                    if (empty($rawTicker) && !empty($rowMap['product'])) {
+                        $parts = explode('-', $rowMap['product']);
+                        $rawTicker = $parts[0] ?? '';
+                    }
+
+                    $ticker = strtoupper(trim($rawTicker));
+
+                    // Skip fiat cash deposits or withdrawals (EUR, USD, GBP) as they are cash balances, not crypto assets
+                    if (in_array($ticker, ['EUR', 'USD', 'GBP'])) {
+                        continue;
+                    }
+
+                    if (empty($ticker)) {
+                        continue;
+                    }
+
+                    $typeStr = mb_strtolower($rowMap['transaction type'] 
+                        ?? $rowMap['tipo de transacao'] 
+                        ?? $rowMap['tipo de transação'] 
+                        ?? $rowMap['type'] 
+                        ?? $rowMap['side'] 
+                        ?? '');
+
+                    // Determine transaction type
+                    if (str_contains($typeStr, 'sell') || str_contains($typeStr, 'venda') || str_contains($typeStr, 'send') || str_contains($typeStr, 'envio') || str_contains($typeStr, 'withdrawal') || str_contains($typeStr, 'levantamento')) {
+                        $type = 'sell';
+                    } else {
+                        // 'buy', 'compra', 'rewards income', 'staking', 'earn', 'recompensa', 'rendimento', 'receive', 'receb', 'convert', etc.
+                        $type = 'buy';
+                    }
+
+                    $dateStr = $rowMap['timestamp'] 
+                        ?? $rowMap['carimbo de data/hora'] 
+                        ?? $rowMap['data/hora'] 
+                        ?? $rowMap['created at'] 
+                        ?? $rowMap['time'] 
+                        ?? $rowMap['date'] 
+                        ?? $rowMap['data'] 
+                        ?? null;
+
+                    if (!$dateStr) {
+                        continue;
+                    }
+
+                    $transactedAt = $this->parseDate($dateStr);
+
+                    $qtyStr = $rowMap['quantity transacted'] 
+                        ?? $rowMap['quantidade transacionada'] 
+                        ?? $rowMap['amount'] 
+                        ?? $rowMap['size'] 
+                        ?? $rowMap['quantidade'] 
+                        ?? '0';
+                    $rawQty = $this->normalizeAmount($qtyStr);
+                    $units = abs($rawQty);
+
+                    if ($rawQty < 0) {
+                        $type = 'sell';
+                    }
+
+                    // Spot price or execution price
+                    $priceStr = $rowMap['spot price at transaction'] 
+                        ?? $rowMap['preco de mercado na transacao'] 
+                        ?? $rowMap['preco de mercado na transação'] 
+                        ?? $rowMap['price'] 
+                        ?? $rowMap['preco'] 
+                        ?? $rowMap['spot price'] 
+                        ?? null;
+
+                    if (!$priceStr) {
+                        foreach ($rowMap as $k => $v) {
+                            if (str_contains($k, 'spot price at transaction') || str_contains($k, 'preco de mercado') || str_contains($k, 'spot price')) {
+                                $priceStr = $v;
+                                break;
+                            }
+                        }
+                    }
+
+                    $price = $priceStr ? abs($this->normalizeAmount($priceStr)) : 0.0;
+
+                    // Check Subtotal or Total if price is missing or 0
+                    $totalStr = $rowMap['total (inclusive of fees and/or spread)'] 
+                        ?? $rowMap['total (inclusive taxas)'] 
+                        ?? $rowMap['total'] 
+                        ?? $rowMap['subtotal'] 
+                        ?? null;
+
+                    if (!$totalStr) {
+                        foreach ($rowMap as $k => $v) {
+                            if (str_starts_with($k, 'total') || str_starts_with($k, 'subtotal') || str_contains($k, ' total')) {
+                                $totalStr = $v;
+                                break;
+                            }
+                        }
+                    }
+
+                    $total = $totalStr ? abs($this->normalizeAmount($totalStr)) : 0.0;
+
+                    if ($price <= 0 && $units > 0 && $total > 0) {
+                        $price = round($total / $units, 4);
+                    }
+
+                    // For rewards/earn/staking where price is 0, assign minimal nominal price
+                    if ($price <= 0) {
+                        $price = 0.0001;
+                    }
+
+                    $feeCol = $rowMap['fees and/or spread'] 
+                        ?? $rowMap['taxas'] 
+                        ?? $rowMap['taxas e/ou spread'] 
+                        ?? $rowMap['fee'] 
+                        ?? $rowMap['fees'] 
+                        ?? '0';
+                    $fees = abs($this->normalizeAmount($feeCol));
+
+                    // Resolve friendly readable name
+                    $name = $this->resolveCryptoName($ticker);
+
+                    $origType = !empty($rowMap['transaction type']) ? $rowMap['transaction type'] : (!empty($rowMap['tipo de transação']) ? $rowMap['tipo de transação'] : (!empty($rowMap['tipo de transacao']) ? $rowMap['tipo de transacao'] : 'Coinbase'));
+                    $notes = $rowMap['notes'] ?? $rowMap['notas'] ?? "Importado de Coinbase ({$origType})";
+                    if (empty($notes)) {
+                        $notes = "Importado de extrato Coinbase";
+                    }
                 }
 
                 if ($units <= 0 || $price <= 0) {
@@ -640,7 +835,13 @@ class InvestmentImportService
                     $tickerUpper = strtoupper($tx['ticker']);
                     $nameUpper = strtoupper($tx['name']);
 
-                    if (str_starts_with($tickerUpper, 'REV_FLEX_')) {
+                    if (
+                        $broker === 'coinbase' || 
+                        ($tx['notes'] && str_contains($tx['notes'], 'Coinbase')) || 
+                        in_array($tickerUpper, ['BTC', 'ETH', 'SOL', 'ADA', 'XRP', 'DOGE', 'DOT', 'AVAX', 'LINK', 'MATIC', 'POL', 'SHIB', 'LTC', 'UNI', 'ATOM', 'NEAR', 'ICP', 'XLM', 'ALGO', 'BCH', 'USDC', 'USDT'])
+                    ) {
+                        $assetType = 'crypto';
+                    } elseif (str_starts_with($tickerUpper, 'REV_FLEX_')) {
                         $assetType = 'other'; // Revolut Flexible Account/Savings MMF
                     } elseif (
                         str_contains($nameUpper, 'ETF') || 

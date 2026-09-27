@@ -306,7 +306,7 @@ class InvestmentController extends Controller
     public function importCsv(Request $request, InvestmentImportService $importer): RedirectResponse
     {
         $request->validate([
-            'broker' => 'required|in:degiro,xtb,revolut',
+            'broker' => 'required|in:degiro,xtb,revolut,coinbase',
             'csv_file' => 'required|file|max:10240|extensions:csv,txt,xlsx,xls',
         ], [
             'csv_file.required' => 'Por favor selecione o ficheiro de extrato a importar.',
